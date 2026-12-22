@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,11 +22,11 @@ func UserFrom(ctx context.Context) (User, bool) {
 
 // UserView adalah bentuk pengguna yang aman dikirim ke klien (tanpa hash).
 type UserView struct {
-	ID          string       `json:"id"`
+	ID          int64        `json:"id"`
 	Username    string       `json:"username"`
 	Name        string       `json:"name"`
 	Role        Role         `json:"role"`
-	BranchID    string       `json:"branch_id,omitempty"`
+	BranchID    int64        `json:"branch_id,omitempty"`
 	Active      bool         `json:"active"`
 	Permissions []Permission `json:"permissions"`
 }
@@ -41,12 +44,19 @@ type Handler struct{ svc *Service }
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
 func (h *Handler) Register(mux *http.ServeMux) {
+	userMgmt := func(f http.HandlerFunc) http.Handler { return h.Require(PermUserManage, f) }
 	mux.HandleFunc("POST /api/auth/login", h.login)
+	mux.Handle("POST /api/auth/logout", h.Authenticated(http.HandlerFunc(h.logout)))
 	mux.Handle("GET /api/auth/me", h.Authenticated(http.HandlerFunc(h.me)))
+	mux.Handle("POST /api/auth/password", h.Authenticated(http.HandlerFunc(h.changePassword)))
 	mux.Handle("POST /api/auth/supervisor-approval", h.Require(PermVoidRequest, http.HandlerFunc(h.approve)))
-	mux.Handle("GET /api/users", h.Require(PermUserManage, http.HandlerFunc(h.listUsers)))
-	mux.Handle("POST /api/users", h.Require(PermUserManage, http.HandlerFunc(h.createUser)))
-	mux.Handle("POST /api/users/{id}/deactivate", h.Require(PermUserManage, http.HandlerFunc(h.deactivateUser)))
+	mux.Handle("GET /api/users", userMgmt(h.listUsers))
+	mux.Handle("POST /api/users", userMgmt(h.createUser))
+	mux.Handle("PATCH /api/users/{id}", userMgmt(h.updateUser))
+	mux.Handle("POST /api/users/{id}/activate", userMgmt(h.setActive(true)))
+	mux.Handle("POST /api/users/{id}/deactivate", userMgmt(h.setActive(false)))
+	mux.Handle("POST /api/users/{id}/credentials", userMgmt(h.resetCredentials))
+	mux.Handle("POST /api/users/{id}/unlock", userMgmt(h.unlock))
 }
 
 // Authenticated menolak (401) permintaan tanpa token akses sah, lalu memasang pengguna ke context.
@@ -78,6 +88,14 @@ func (h *Handler) Require(perm Permission, next http.Handler) http.Handler {
 	}))
 }
 
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Username string `json:"username"`
@@ -86,7 +104,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	tok, exp, u, err := h.svc.Login(in.Username, in.Password)
+	tok, exp, u, err := h.svc.Login(in.Username, in.Password, clientIP(r))
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -94,23 +112,49 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"token": tok, "expires_at": exp.UTC().Format(time.RFC3339), "user": view(u)})
 }
 
+func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
+	u, _ := UserFrom(r.Context())
+	if err := h.svc.Logout(u); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *Handler) me(w http.ResponseWriter, r *http.Request) {
 	u, _ := UserFrom(r.Context())
 	writeJSON(w, http.StatusOK, view(u))
 }
 
-func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) changePassword(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		Supervisor string `json:"supervisor"`
-		PIN        string `json:"pin"`
-		Password   string `json:"password"`
-		Action     string `json:"action"`
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	u, _ := UserFrom(r.Context())
-	tok, exp, err := h.svc.Approve(u, in.Supervisor, in.PIN, in.Password, in.Action)
+	if err := h.svc.ChangePassword(u, in.Current, in.New); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Supervisor  string `json:"supervisor"`
+		PIN         string `json:"pin"`
+		Password    string `json:"password"`
+		Action      string `json:"action"`
+		TransaksiID int64  `json:"transaksi_id"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	u, _ := UserFrom(r.Context())
+	tok, exp, err := h.svc.Approve(u, in.Supervisor, in.PIN, in.Password, in.Action, in.TransaksiID)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -119,7 +163,11 @@ func (h *Handler) approve(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listUsers(w http.ResponseWriter, _ *http.Request) {
-	users := h.svc.ListUsers()
+	users, err := h.svc.ListUsers()
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
 	out := make([]UserView, 0, len(users))
 	for _, u := range users {
 		out = append(out, view(u))
@@ -140,19 +188,83 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, view(u))
 }
 
-func (h *Handler) deactivateUser(w http.ResponseWriter, r *http.Request) {
-	actor, _ := UserFrom(r.Context())
-	if err := h.svc.DeactivateUser(actor, r.PathValue("id")); err != nil {
+func (h *Handler) updateUser(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in UserPatch
+	if !decode(w, r, &in) {
+		return
+	}
+	u, err := h.svc.UpdateUser(id, in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, view(u))
+}
+
+func (h *Handler) setActive(active bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(w, r)
+		if !ok {
+			return
+		}
+		actor, _ := UserFrom(r.Context())
+		if err := h.svc.SetActive(actor, id, active); err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func (h *Handler) resetCredentials(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Password string `json:"password"`
+		PIN      string `json:"pin"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if err := h.svc.ResetCredentials(id, in.Password, in.PIN); err != nil {
 		writeServiceError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := h.svc.Unlock(id); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusBadRequest, "id tidak valid")
+		return 0, false
+	}
+	return id, true
+}
+
+// decode membaca satu objek JSON (maks 16 KiB), menolak field asing dan data tambahan setelahnya.
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
+	if err := dec.Decode(dst); err != nil || dec.Decode(&struct{}{}) != io.EOF {
 		writeError(w, http.StatusBadRequest, "isi permintaan tidak valid")
 		return false
 	}
@@ -169,11 +281,11 @@ func writeServiceError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrLocked):
 		w.Header().Set("Retry-After", "300")
 		writeError(w, http.StatusTooManyRequests, err.Error())
-	case errors.Is(err, ErrUsernameTaken):
+	case errors.Is(err, ErrUsernameTaken), errors.Is(err, ErrLastOwner):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, ErrUserNotFound):
+	case errors.Is(err, ErrUserNotFound), errors.Is(err, ErrTransaksiInvalid):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, ErrSelfDeactivate):
+	case errors.Is(err, ErrBranchNotFound), errors.Is(err, ErrSelfDeactivate):
 		writeError(w, http.StatusBadRequest, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "kesalahan server")

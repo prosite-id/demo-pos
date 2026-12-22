@@ -5,8 +5,19 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"app/db"
 	"app/internal/auth"
 )
+
+func TestNewServerPunyaTimeout(t *testing.T) {
+	s := newServer(":0", http.NewServeMux())
+	if s.ReadHeaderTimeout <= 0 || s.ReadTimeout <= 0 || s.WriteTimeout <= 0 || s.IdleTimeout <= 0 {
+		t.Fatal("semua timeout server harus diatur")
+	}
+	if s.MaxHeaderBytes <= 0 {
+		t.Fatal("batas ukuran header harus diatur")
+	}
+}
 
 func TestHealthHandler(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/health", nil)
@@ -18,8 +29,15 @@ func TestHealthHandler(t *testing.T) {
 }
 
 func TestMuxRoutes(t *testing.T) {
-	store, _ := auth.NewStore("")
-	svc, err := auth.NewService(store, "0123456789abcdef0123456789abcdef")
+	conn, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := db.Migrate(conn); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := auth.NewService(auth.NewStore(conn), "0123456789abcdef0123456789abcdef")
 	if err != nil {
 		t.Fatal(err)
 	}

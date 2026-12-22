@@ -1,155 +1,198 @@
 package auth
 
 import (
-	"crypto/rand"
-	"encoding/hex"
-	"encoding/json"
+	"database/sql"
 	"errors"
-	"os"
-	"sort"
 	"strings"
-	"sync"
 )
 
 var (
-	ErrUsernameTaken = errors.New("username sudah dipakai")
-	ErrUserNotFound  = errors.New("pengguna tidak ditemukan")
+	ErrUsernameTaken    = errors.New("username sudah dipakai")
+	ErrUserNotFound     = errors.New("pengguna tidak ditemukan")
+	ErrLastOwner        = errors.New("harus tersisa minimal satu Owner aktif")
+	ErrBranchNotFound   = errors.New("cabang tidak ditemukan")
+	ErrTransaksiInvalid = errors.New("transaksi tidak ditemukan atau tidak bisa di-void/refund")
 )
 
-// User adalah akun staf. Hash tersimpan di berkas JSON tetapi tidak pernah dikirim lewat API (lihat UserView).
+// User adalah akun staf pada tabel pengguna. Hash tidak pernah dikirim lewat API (lihat UserView).
 type User struct {
-	ID           string `json:"id"`
-	Username     string `json:"username"`
-	Name         string `json:"name"`
-	Role         Role   `json:"role"`
-	BranchID     string `json:"branch_id,omitempty"`
-	PasswordHash string `json:"password_hash"`
-	PINHash      string `json:"pin_hash,omitempty"`
-	Active       bool   `json:"active"`
+	ID           int64
+	Username     string
+	Name         string
+	Role         Role
+	BranchID     int64 // 0 = tanpa cabang (Owner)
+	PasswordHash string
+	PINHash      string
+	Active       bool
+	TokenVer     int64
 }
 
-// Store menyimpan pengguna di memori; bila path diisi, setiap perubahan ditulis ke berkas JSON.
-type Store struct {
-	mu    sync.RWMutex
-	users map[string]User
-	path  string
+// Store menyimpan pengguna di tabel pengguna (skema di db/migrations).
+type Store struct{ db *sql.DB }
+
+func NewStore(conn *sql.DB) *Store { return &Store{db: conn} }
+
+const userCols = `id, COALESCE(cabang_id, 0), nama, username, sandi_hash, COALESCE(pin_hash, ''), peran, aktif, token_versi`
+
+type scanner interface{ Scan(...any) error }
+
+func scanUser(s scanner) (User, error) {
+	var u User
+	var role string
+	var active int
+	err := s.Scan(&u.ID, &u.BranchID, &u.Name, &u.Username, &u.PasswordHash, &u.PINHash, &role, &active, &u.TokenVer)
+	u.Role, u.Active = Role(role), active == 1
+	return u, err
 }
 
-// NewStore membuka store. path kosong berarti hanya memori.
-func NewStore(path string) (*Store, error) {
-	s := &Store{users: map[string]User{}, path: path}
-	if path == "" {
-		return s, nil
+func nullInt(v int64) any {
+	if v == 0 {
+		return nil
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var list []User
-	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, err
-	}
-	for _, u := range list {
-		s.users[u.ID] = u
-	}
-	return s, nil
+	return v
 }
 
-func normUsername(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
-
-func newID() (string, error) {
-	b := make([]byte, 8)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
+func nullStr(s string) any {
+	if s == "" {
+		return nil
 	}
-	return hex.EncodeToString(b), nil
+	return s
 }
 
-// Create menambah pengguna baru; ID dibuat di sini.
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// Create menambah pengguna baru; ID dibuat oleh basis data.
 func (s *Store) Create(u User) (User, error) {
-	u.Username = normUsername(u.Username)
-	id, err := newID()
+	if u.BranchID != 0 {
+		if ok, err := s.branchExists(s.db, u.BranchID); err != nil {
+			return User{}, err
+		} else if !ok {
+			return User{}, ErrBranchNotFound
+		}
+	}
+	res, err := s.db.Exec(
+		`INSERT INTO pengguna (cabang_id, nama, username, sandi_hash, pin_hash, peran, aktif) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		nullInt(u.BranchID), u.Name, u.Username, u.PasswordHash, nullStr(u.PINHash), string(u.Role), boolInt(u.Active))
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed: pengguna.username") {
+			return User{}, ErrUsernameTaken
+		}
+		return User{}, err
+	}
+	id, err := res.LastInsertId()
 	if err != nil {
 		return User{}, err
 	}
 	u.ID = id
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, other := range s.users {
-		if other.Username == u.Username {
-			return User{}, ErrUsernameTaken
-		}
-	}
-	s.users[u.ID] = u
-	if err := s.saveLocked(); err != nil {
-		delete(s.users, u.ID)
-		return User{}, err
-	}
 	return u, nil
 }
 
-func (s *Store) ByID(id string) (User, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	u, ok := s.users[id]
-	return u, ok
+func (s *Store) ByID(id int64) (User, bool) {
+	u, err := scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM pengguna WHERE id = ?`, id))
+	return u, err == nil
 }
 
 func (s *Store) ByUsername(name string) (User, bool) {
-	name = normUsername(name)
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, u := range s.users {
-		if u.Username == name {
-			return u, true
-		}
-	}
-	return User{}, false
+	u, err := scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM pengguna WHERE username = ?`, normUsername(name)))
+	return u, err == nil
 }
 
-func (s *Store) List() []User {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]User, 0, len(s.users))
-	for _, u := range s.users {
+func (s *Store) List() ([]User, error) {
+	rows, err := s.db.Query(`SELECT ` + userCols + ` FROM pengguna ORDER BY username`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, u)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Username < out[j].Username })
-	return out
+	return out, rows.Err()
 }
 
-// Deactivate menonaktifkan akun; token yang sudah terbit ikut tidak berlaku.
-func (s *Store) Deactivate(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	u, ok := s.users[id]
-	if !ok {
-		return ErrUserNotFound
-	}
-	u.Active = false
-	s.users[id] = u
-	return s.saveLocked()
+type queryer interface {
+	QueryRow(string, ...any) *sql.Row
 }
 
-func (s *Store) saveLocked() error {
-	if s.path == "" {
-		return nil
-	}
-	list := make([]User, 0, len(s.users))
-	for _, u := range s.users {
-		list = append(list, u)
-	}
-	sort.Slice(list, func(i, j int) bool { return list[i].Username < list[j].Username })
-	data, err := json.MarshalIndent(list, "", "  ")
+func (s *Store) branchExists(q queryer, id int64) (bool, error) {
+	var n int
+	err := q.QueryRow(`SELECT COUNT(*) FROM cabang WHERE id = ? AND aktif = 1`, id).Scan(&n)
+	return n == 1, err
+}
+
+// Update mengubah profil pengguna (nama, peran, cabang, status aktif) dalam satu transaksi.
+// Hasil akhir yang tidak menyisakan Owner aktif ditolak dengan ErrLastOwner.
+func (s *Store) Update(id int64, mutate func(*User) error) (User, error) {
+	tx, err := s.db.Begin()
 	if err != nil {
-		return err
+		return User{}, err
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
+	defer tx.Rollback()
+	u, err := scanUser(tx.QueryRow(`SELECT `+userCols+` FROM pengguna WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return User{}, ErrUserNotFound
+	} else if err != nil {
+		return User{}, err
 	}
-	return os.Rename(tmp, s.path)
+	before := u
+	if err := mutate(&u); err != nil {
+		return User{}, err
+	}
+	if u.BranchID != 0 {
+		if ok, err := s.branchExists(tx, u.BranchID); err != nil {
+			return User{}, err
+		} else if !ok {
+			return User{}, ErrBranchNotFound
+		}
+	}
+	if before.Role == RoleOwner && before.Active && (u.Role != RoleOwner || !u.Active) {
+		var others int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM pengguna WHERE peran = 'owner' AND aktif = 1 AND id <> ?`, id).Scan(&others); err != nil {
+			return User{}, err
+		}
+		if others == 0 {
+			return User{}, ErrLastOwner
+		}
+	}
+	if u.TokenVer == before.TokenVer && (!u.Active && before.Active || u.PasswordHash != before.PasswordHash) {
+		u.TokenVer++
+	}
+	_, err = tx.Exec(
+		`UPDATE pengguna SET cabang_id = ?, nama = ?, sandi_hash = ?, pin_hash = ?, peran = ?, aktif = ?, token_versi = ? WHERE id = ?`,
+		nullInt(u.BranchID), u.Name, u.PasswordHash, nullStr(u.PINHash), string(u.Role), boolInt(u.Active), u.TokenVer, id)
+	if err != nil {
+		return User{}, err
+	}
+	return u, tx.Commit()
+}
+
+// TransaksiInfo mengembalikan cabang dan status transaksi; ok=false bila tidak ada.
+func (s *Store) TransaksiInfo(id int64) (branchID int64, status string, ok bool, err error) {
+	err = s.db.QueryRow(`SELECT cabang_id, status FROM transaksi WHERE id = ?`, id).Scan(&branchID, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", false, nil
+	}
+	return branchID, status, err == nil, err
+}
+
+// ConsumeApproval menandai jti sebagai terpakai. Mengembalikan false bila sudah pernah dipakai.
+func (s *Store) ConsumeApproval(jti string, exp, now int64) (bool, error) {
+	if _, err := s.db.Exec(`DELETE FROM approval_terpakai WHERE kedaluwarsa < ?`, now); err != nil {
+		return false, err
+	}
+	res, err := s.db.Exec(`INSERT OR IGNORE INTO approval_terpakai (jti, kedaluwarsa) VALUES (?, ?)`, jti, exp)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }

@@ -4,13 +4,35 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 
+	"app/db"
 	"app/internal/auth"
 )
 
 func healthHandler(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte("ok"))
+}
+
+func env(nama, bawaan string) string {
+	if v := os.Getenv(nama); v != "" {
+		return v
+	}
+	return bawaan
+}
+
+// newServer membangun http.Server dengan timeout dan batas header agar tahan slowloris.
+func newServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
+	}
 }
 
 // newMux merakit rute API; dipisah dari main agar bisa dites.
@@ -22,11 +44,16 @@ func newMux(svc *auth.Service) *http.ServeMux {
 }
 
 func main() {
-	store, err := auth.NewStore(os.Getenv("AUTH_USERS_FILE"))
+	conn, err := db.Open(env("DB_PATH", "pos.db"))
 	if err != nil {
-		log.Fatalf("buka penyimpanan pengguna: %v", err)
+		log.Fatal(err)
 	}
-	svc, err := auth.NewService(store, os.Getenv("AUTH_SECRET"))
+	defer conn.Close()
+	if err := db.Migrate(conn); err != nil {
+		log.Fatal(err)
+	}
+
+	svc, err := auth.NewService(auth.NewStore(conn), os.Getenv("AUTH_SECRET"))
 	if err != nil {
 		log.Fatalf("konfigurasi auth: %v", err)
 	}
@@ -35,14 +62,8 @@ func main() {
 			log.Fatalf("buat akun owner awal: %v", err)
 		}
 	}
-	addr := ":" + envOr("PORT", "8080")
-	log.Printf("API mendengarkan di %s", addr)
-	log.Fatal(http.ListenAndServe(addr, newMux(svc)))
-}
 
-func envOr(key, def string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return def
+	addr := ":" + env("PORT", "8080")
+	log.Printf("POS Modern API di %s", addr)
+	log.Fatal(newServer(addr, newMux(svc)).ListenAndServe())
 }
