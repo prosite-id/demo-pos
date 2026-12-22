@@ -37,6 +37,10 @@ import {
   promoValueLabel, validatePromo,
 } from "./promo.mjs";
 import {
+  EXPORT_FORMATS, GROUP_BY, defaultRange, exportFilename, labelHeaders, marginLabel, reportPeriodLabel, reportQuery,
+  rowLabels, summaryCards, validateReportRange,
+} from "./report.mjs";
+import {
   credentialsPayload, editPayload, needsBranch, needsPin, newUserPayload,
   validateCredentials, validateEdit, validateNewUser,
 } from "./users.mjs";
@@ -146,6 +150,7 @@ function render() {
     if (id === "master-produk") openProducts();
     if (id === "form-produk") openProductForm(editingProduct);
     if (id === "promo") openPromos();
+    if (id === "laporan") openReport();
     if (id === "buka-shift") openShiftScreen();
     if (id === "tutup-shift") closeShiftScreen();
   }
@@ -2916,6 +2921,127 @@ async function promoAction(btn) {
   }
 }
 
+// ---- Laporan Omzet, HPP & Laba Kotor (layar 21) ----
+
+let reportSeq = 0;
+let reportExporting = false;
+const reportMsg = (text, cls) => showText($("#report-msg"), text, cls);
+const reportError = (text) => showText($("#report-error"), text, "text-red-600");
+
+// Nilai formulir yang sudah lolos validasi, atau null (galat ditampilkan).
+function readReportForm() {
+  const f = $("#report-form");
+  const v = { from: f.from.value, to: f.to.value };
+  const errors = validateReportRange(v);
+  if (errors.length) {
+    reportError(errors.join(" "));
+    return null;
+  }
+  reportError("");
+  return reportQuery({ ...v, branchId: f.branch.value, groupBy: f.group.value });
+}
+
+function renderReport(r) {
+  const cards = $("#report-cards");
+  cards.replaceChildren(
+    ...summaryCards(r.totals).map((c) => {
+      const box = el("div", "kpi");
+      box.append(el("p", "", c.note ? `${c.label} · ${c.note}` : c.label), el("p", c.negative ? "!text-red-600" : "", c.value));
+      return box;
+    }),
+  );
+  const head = $("#report-head");
+  const cols = [...labelHeaders(r.group_by), "Transaksi", "Penjualan kotor", "Diskon", "Omzet bersih", "HPP", "Laba kotor", "Margin"];
+  const tr = document.createElement("tr");
+  tr.append(...cols.map((c) => el("th", "", c)));
+  head.replaceChildren(tr);
+  const body = $("#report-body");
+  body.replaceChildren();
+  const numbers = (row) => [
+    formatNumber(row.transactions), formatRupiah(row.gross_sales), formatRupiah(row.discount), formatRupiah(row.net_sales),
+    formatRupiah(row.cogs), formatRupiah(row.gross_profit), marginLabel(row),
+  ];
+  for (const row of r.rows) {
+    tableRow(body, (cell) => [...rowLabels(r.group_by, row), ...numbers(row)].forEach((t) => cell(t)));
+  }
+  if (!r.rows.length) emptyRow(body, cols.length, "Tidak ada transaksi selesai pada periode ini.");
+  else {
+    const totalLabels = labelHeaders(r.group_by).map((_, i) => (i === 0 ? "Total" : ""));
+    tableRow(body, (cell) => [...totalLabels, ...numbers(r.totals)].forEach((t) => cell(t)));
+    body.lastElementChild.classList.add("font-bold");
+  }
+  $("#report-period").textContent = `Periode ${reportPeriodLabel(r.from, r.to)} · ${GROUP_BY[r.group_by] ?? ""}`;
+  $("#report-note").textContent =
+    r.group_by === "product"
+      ? "Transaksi per produk menghitung transaksi yang memuat produk itu, jadi jumlah barisnya bisa melebihi total."
+      : "";
+}
+
+async function loadReport() {
+  const params = readReportForm();
+  if (!params) return;
+  const seq = ++reportSeq;
+  const token = api.session()?.token;
+  reportMsg("Memuat laporan…");
+  $("#report-show").disabled = true;
+  try {
+    const r = await api.getSalesReport(params);
+    if (seq !== reportSeq || api.session()?.token !== token || currentId() !== "laporan") return;
+    reportMsg("");
+    renderReport(r);
+  } catch (ex) {
+    if (seq === reportSeq && ex.status !== 401) reportMsg(stockError(ex), "text-red-600");
+  } finally {
+    if (seq === reportSeq) $("#report-show").disabled = false;
+  }
+}
+
+async function exportReport(btn) {
+  if (reportExporting) return;
+  const params = readReportForm();
+  if (!params) return;
+  const format = btn.dataset.reportExport;
+  const buttons = $$("[data-report-export]");
+  reportExporting = true;
+  buttons.forEach((b) => (b.disabled = true));
+  reportMsg(`Menyiapkan berkas ${EXPORT_FORMATS[format]}…`);
+  try {
+    const blob = await api.exportSalesReport(params, format);
+    if (currentId() !== "laporan") return;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = exportFilename(params.from, params.to, format);
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    reportMsg(`Berkas ${EXPORT_FORMATS[format]} diunduh.`, "text-green-700");
+  } catch (ex) {
+    if (ex.status !== 401 && currentId() === "laporan") reportMsg(stockError(ex), "text-red-600");
+  } finally {
+    reportExporting = false;
+    buttons.forEach((b) => (b.disabled = false));
+  }
+}
+
+function openReport() {
+  const range = defaultRange();
+  const f = $("#report-form");
+  f.from.value = range.from;
+  f.to.value = range.to;
+  f.group.value = "day";
+  f.branch.replaceChildren(new Option("Semua cabang", ""));
+  reportError("");
+  reportMsg("");
+  $("#report-cards").replaceChildren();
+  $("#report-head").replaceChildren();
+  $("#report-body").replaceChildren();
+  $("#report-period").textContent = $("#report-note").textContent = "";
+  fillBranchSelect(f.branch, "laporan", true, (text) => reportMsg(text, "text-red-600"));
+  loadReport();
+}
+
 document.addEventListener("click", (e) => {
   const goEl = e.target.closest("[data-go]");
   if (goEl) {
@@ -2965,6 +3091,8 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#promo-next")) return pagePromos(1);
   const promoBtn = e.target.closest("[data-promo-action]");
   if (promoBtn) return promoAction(promoBtn);
+  const reportBtn = e.target.closest("[data-report-export]");
+  if (reportBtn) return exportReport(reportBtn);
   if (e.target.closest("#po-prev")) return pagePurchases(-1);
   if (e.target.closest("#po-next")) return pagePurchases(1);
   if (e.target.closest("#po-detail-close")) return $("#po-detail").classList.add("hidden");
@@ -3042,7 +3170,10 @@ const REAL_FORMS = {
   "opname-search": searchOpname, "opname-form": submitOpname,
   "transfer-search": searchTransferItems, "transfer-form": submitTransfer,
   "supplier-search": searchSuppliers, "supplier-form": saveSupplier, "po-search": searchPoProducts,
-  "promo-form": savePromo,
+  "promo-form": savePromo, "report-form": (e) => {
+    e.preventDefault();
+    loadReport();
+  },
 };
 document.addEventListener("submit", (e) => {
   const handler = REAL_FORMS[e.target.id];
