@@ -23,6 +23,10 @@ import {
   validateReceipt,
 } from "./stock.mjs";
 import {
+  addTransferLine, destinationBranches, removeTransferLine, transferPayload, transferTotalQuantity, updateTransferLine,
+  validateTransfer,
+} from "./transfer.mjs";
+import {
   credentialsPayload, editPayload, needsBranch, needsPin, newUserPayload,
   validateCredentials, validateEdit, validateNewUser,
 } from "./users.mjs";
@@ -125,6 +129,7 @@ function render() {
     if (id === "stok") openStock();
     if (id === "penerimaan-barang") openReceipt();
     if (id === "stok-opname") openOpname();
+    if (id === "transfer-stok") openTransfer();
     if (id === "master-produk") openProducts();
     if (id === "form-produk") openProductForm(editingProduct);
     if (id === "buka-shift") openShiftScreen();
@@ -1948,8 +1953,188 @@ async function submitOpname(e) {
   }
 }
 
+// ---- Transfer stok antar cabang (layar 13) ----
+
+let transferLines = []; // [{ productId, sku, name, available, quantity }] (quantity string dari formulir)
+let transferFound = []; // hasil pencarian stok cabang pengirim yang belum dipilih
+let transferSeq = 0;
+let transferSaving = false;
+const transferError = (text) => showText($("#transfer-error"), text, "text-red-600");
+const transferSearchMsg = (text, cls) => showText($("#transfer-search-msg"), text, cls);
+
+// Daftar cabang dari server untuk Kepala Toko hanya memuat cabangnya sendiri, jadi tujuan bisa kosong;
+// pada kasus itu cabang tujuan diisi lewat ID (server tetap menolak cabang yang tidak ada atau nonaktif).
+const transferTarget = () => ($("#ke").classList.contains("hidden") ? $("#ke-id").value : $("#ke").value);
+
+function renderTransferTotal() {
+  $("#transfer-total").textContent = formatNumber(transferTotalQuantity(transferLines));
+}
+
+function renderTransferLines() {
+  const body = $("#transfer-body");
+  body.replaceChildren();
+  for (const l of transferLines) {
+    tableRow(body, (cell) => {
+      cell(`${l.name} (${l.sku})`);
+      cell(formatNumber(l.available));
+      const input = el("input", "inp !w-24");
+      input.value = l.quantity;
+      input.inputMode = "numeric";
+      input.autocomplete = "off";
+      input.dataset.transferLine = String(l.productId);
+      input.setAttribute("aria-label", `Jumlah transfer ${l.name}`);
+      cell("").append(input);
+      cell("").append(rowAction("transferAction", "Hapus", "remove", l.productId, "btn-danger"));
+    });
+  }
+  if (!transferLines.length) emptyRow(body, 4, "Belum ada barang. Cari atau scan barang di atas.");
+  renderTransferTotal();
+}
+
+function renderTransferResults() {
+  const list = $("#transfer-results");
+  list.replaceChildren();
+  for (const it of transferFound) {
+    const li = el("li", "py-2 flex items-center justify-between gap-2");
+    li.append(el("span", "", `${it.name} (${it.sku}) · stok ${formatNumber(it.quantity)}`));
+    if (it.quantity > 0) li.append(rowAction("transferAction", "Tambah", "add", it.product_id));
+    list.append(li);
+  }
+  list.classList.toggle("hidden", !transferFound.length);
+}
+
+function addTransferItem(item) {
+  transferLines = addTransferLine(transferLines, item);
+  transferFound = [];
+  transferError("");
+  renderTransferResults();
+  renderTransferLines();
+  $(`[data-transfer-line="${item.product_id}"]`)?.focus();
+}
+
+async function loadTransferBranches() {
+  const token = api.session()?.token;
+  const stale = () => api.session()?.token !== token || currentId() !== "transfer-stok";
+  const fromId = myBranchId();
+  const hint = $("#transfer-branch-hint");
+  try {
+    const all = await api.listBranches();
+    if (stale()) return;
+    const own = all.find((b) => b.id === fromId);
+    $("#dari").value = own ? `${own.name} (${own.code})` : "Cabang Anda";
+    const dest = destinationBranches(all, fromId);
+    $("#ke").replaceChildren(new Option("— Pilih cabang tujuan —", ""), ...dest.map((b) => new Option(`${b.name} (${b.code})`, String(b.id))));
+    $("#ke").classList.toggle("hidden", !dest.length);
+    $("#ke-id").classList.toggle("hidden", dest.length > 0);
+    showText(hint, dest.length ? "" : "Daftar cabang tujuan belum tersedia untuk akun Anda. Isi ID cabang tujuan (tanyakan ke Owner).");
+  } catch (ex) {
+    if (stale() || ex.status === 401) return;
+    $("#dari").value = "Cabang Anda";
+    $("#ke").classList.add("hidden");
+    $("#ke-id").classList.remove("hidden");
+    showText(hint, `Daftar cabang gagal dimuat. ${errorMessage(ex)} Isi ID cabang tujuan bila Anda sudah mengetahuinya.`, "text-red-600");
+  }
+}
+
+function openTransfer() {
+  transferLines = [];
+  transferFound = [];
+  transferSeq++;
+  $("#transfer-form").reset();
+  $("#transfer-q").value = "";
+  transferError("");
+  transferSearchMsg("");
+  $("#transfer-done").classList.add("hidden");
+  $("#transfer-panel").classList.remove("hidden");
+  $("#dari").value = "";
+  $("#ke").replaceChildren();
+  $("#ke").classList.remove("hidden");
+  $("#ke-id").classList.add("hidden");
+  showText($("#transfer-branch-hint"), "");
+  renderTransferResults();
+  renderTransferLines();
+  if (!myBranchId()) return transferError(NO_BRANCH);
+  loadTransferBranches();
+  $("#transfer-q").focus();
+}
+
+async function searchTransferItems(e) {
+  e.preventDefault();
+  const q = $("#transfer-q").value.trim();
+  transferSearchMsg("");
+  if (!q || !myBranchId()) return;
+  const seq = ++transferSeq;
+  const token = api.session()?.token;
+  try {
+    const r = await api.listStock(myBranchId(), { q, limit: 10 });
+    if (seq !== transferSeq || api.session()?.token !== token || currentId() !== "transfer-stok") return;
+    // Hasil scan (barcode/SKU persis) langsung masuk ke daftar transfer bila ada stoknya.
+    const exact = r.items.filter((it) => it.barcode === q || it.sku === q.toUpperCase());
+    if (exact.length === 1 && exact[0].quantity > 0) {
+      $("#transfer-q").value = "";
+      return addTransferItem(exact[0]);
+    }
+    transferFound = r.items;
+    renderTransferResults();
+    if (!r.items.length) transferSearchMsg("Barang tidak ditemukan di stok cabang Anda.", "text-red-600");
+  } catch (ex) {
+    if (seq === transferSeq && ex.status !== 401) transferSearchMsg(stockError(ex), "text-red-600");
+  }
+}
+
+function transferAction(btn) {
+  const id = Number(btn.dataset.rowId);
+  if (btn.dataset.transferAction === "remove") {
+    transferLines = removeTransferLine(transferLines, id);
+    return renderTransferLines();
+  }
+  const item = transferFound.find((it) => it.product_id === id);
+  if (item) addTransferItem(item);
+}
+
+async function submitTransfer(e) {
+  e.preventDefault();
+  if (transferSaving) return;
+  const to = transferTarget();
+  const errors = validateTransfer(to, myBranchId(), transferLines);
+  if (errors.length) return transferError(errors.join(" "));
+  transferError("");
+  const token = api.session()?.token;
+  const stale = () => api.session()?.token !== token || currentId() !== "transfer-stok";
+  const count = transferLines.length;
+  const units = transferTotalQuantity(transferLines);
+  const btn = $("#transfer-submit");
+  transferSaving = true;
+  btn.disabled = true;
+  try {
+    const t = await api.createTransfer(transferPayload(to, transferLines));
+    if (stale()) return;
+    transferLines = [];
+    transferFound = [];
+    renderTransferResults();
+    renderTransferLines();
+    $("#transfer-done-msg").textContent =
+      `Transfer ${t.number} tersimpan: ${count} barang (${formatNumber(units)} unit). Stok cabang Anda sudah berkurang dan stok cabang tujuan bertambah.`;
+    $("#transfer-done").classList.remove("hidden");
+    $("#transfer-panel").classList.add("hidden");
+  } catch (ex) {
+    if (ex.status === 401 || stale()) return;
+    // Galat jaringan: transfer bisa saja sudah tercatat, jadi jangan diulang sebelum stok diperiksa.
+    const hint = ex instanceof ApiError ? "" : " Transfer mungkin sudah tercatat; periksa stok sebelum mengulang.";
+    transferError(stockError(ex) + hint);
+  } finally {
+    transferSaving = false;
+    btn.disabled = false;
+  }
+}
+
 // Isian jumlah/harga diperbarui di tempat (tanpa render ulang) agar fokus ketikan tidak hilang.
 document.addEventListener("input", (e) => {
+  const tline = e.target.closest?.("[data-transfer-line]");
+  if (tline) {
+    transferLines = updateTransferLine(transferLines, Number(tline.dataset.transferLine), { quantity: tline.value });
+    return renderTransferTotal();
+  }
   const line = e.target.closest?.("[data-line-field]");
   if (line) {
     const id = Number(line.dataset.lineId);
@@ -2009,6 +2194,9 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#opname-prev")) return pageOpname(-1);
   if (e.target.closest("#opname-next")) return pageOpname(1);
   if (e.target.closest("#receipt-again")) return openReceipt();
+  if (e.target.closest("#transfer-again")) return openTransfer();
+  const transferBtn = e.target.closest("[data-transfer-action]");
+  if (transferBtn) return transferAction(transferBtn);
   const receiptBtn = e.target.closest("[data-receipt-action]");
   if (receiptBtn) return receiptAction(receiptBtn);
   if (e.target.closest("#products-prev")) return pageProducts(-1);
@@ -2070,6 +2258,7 @@ const REAL_FORMS = {
   "sale-search": submitSaleSearch, "pay-form": submitPayment, "reversal-form": submitReversal,
   "stock-search": searchStock, "receipt-search": searchReceiptProducts, "receipt-form": submitReceipt,
   "opname-search": searchOpname, "opname-form": submitOpname,
+  "transfer-search": searchTransferItems, "transfer-form": submitTransfer,
 };
 document.addEventListener("submit", (e) => {
   const handler = REAL_FORMS[e.target.id];

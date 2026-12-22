@@ -184,6 +184,9 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     createReceipt: (body) => request("POST", "/api/stock/receipts", { body }),
     // items: [{ product_id, physical_quantity }]; jawabannya { items: [selisih per produk] }.
     createOpname: (body) => request("POST", "/api/stock/opnames", { body }),
+    // Kepala Toko saja; cabang asal selalu cabang pengguna. Stok langsung berpindah (tidak ada status "dikirim").
+    // items: [{ product_id, quantity }]; jawabannya transfer lengkap dengan nomor dan itemnya.
+    createTransfer: (body) => request("POST", "/api/stock/transfers", { body }),
     setMinimum: (branchId, productId, minimum) =>
       request("PUT", branchPath(branchId, `/stock/${encodeURIComponent(productId)}/minimum`), { body: { minimum } }),
   };

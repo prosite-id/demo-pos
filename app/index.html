@@ -364,16 +364,37 @@
 
 <!-- 13 TRANSFER STOK -->
 <section data-screen="transfer-stok" class="screen hidden max-w-2xl">
-  <header><p class="screen-tag">Layar 13 · Kepala Toko</p><h2>Transfer Stok Antar Cabang</h2><p>Dipakai setelah cabang baru dibuka.</p></header>
-  <form class="card space-y-4">
-    <div class="grid sm:grid-cols-2 gap-3">
-      <div><label class="lbl" for="dari">Dari</label><select id="dari" class="inp"><option>Toko Utama</option></select></div>
-      <div><label class="lbl" for="ke">Ke cabang</label><select id="ke" class="inp"><option>Cabang Baru (segera dibuka)</option></select></div>
-    </div>
-    <div class="grid grid-cols-3 gap-2 items-end"><div class="col-span-2"><label class="lbl" for="tf-barang">Barang</label><input id="tf-barang" class="inp" placeholder="Cari barang…" /></div><div><label class="lbl" for="tf-qty">Jumlah</label><input id="tf-qty" class="inp" inputmode="numeric" value="10" /></div></div>
-    <ul class="text-sm divide-y divide-slate-100"><li class="py-2 flex justify-between"><span>Air Mineral 600ml</span><b>24</b></li><li class="py-2 flex justify-between"><span>Mi Instan Goreng</span><b>40</b></li></ul>
-    <div class="flex gap-2"><button data-go="stok" type="button" class="btn">Batal</button><button data-go="stok" class="btn btn-primary flex-1">Kirim Transfer</button></div>
-  </form>
+  <header><p class="screen-tag">Layar 13 · Kepala Toko</p><h2>Transfer Stok Antar Cabang</h2><p>Stok cabang Anda berkurang dan cabang tujuan bertambah saat transfer disimpan.</p></header>
+  <div id="transfer-done" class="card space-y-3 hidden" role="status">
+    <p id="transfer-done-msg" class="font-bold text-green-700"></p>
+    <div class="flex gap-2"><button id="transfer-again" type="button" class="btn">Transfer Lagi</button><button data-go="stok" type="button" class="btn btn-primary flex-1">Lihat Stok</button></div>
+  </div>
+  <div id="transfer-panel" class="space-y-4">
+    <form id="transfer-search" class="card flex flex-col sm:flex-row gap-2" role="search" novalidate>
+      <input id="transfer-q" name="q" class="inp" placeholder="Cari / scan barang (nama, SKU, barcode)…" aria-label="Cari barang yang ditransfer" autocomplete="off" />
+      <button type="submit" class="btn shrink-0">Cari</button>
+    </form>
+    <p id="transfer-search-msg" class="text-sm font-semibold hidden" role="status"></p>
+    <ul id="transfer-results" class="card text-sm divide-y divide-slate-100 hidden"></ul>
+    <form id="transfer-form" class="card space-y-4" novalidate>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <div><label class="lbl" for="dari">Dari</label><input id="dari" class="inp" readonly /></div>
+        <div>
+          <label class="lbl" for="ke">Ke cabang</label>
+          <select id="ke" name="to_branch_id" class="inp"></select>
+          <input id="ke-id" name="to_branch_manual" class="inp hidden" inputmode="numeric" placeholder="ID cabang tujuan" aria-label="ID cabang tujuan" autocomplete="off" />
+        </div>
+      </div>
+      <p id="transfer-branch-hint" class="text-xs text-slate-500 hidden"></p>
+      <div class="overflow-x-auto"><table class="tbl">
+        <thead><tr><th>Barang</th><th>Stok Anda</th><th>Jumlah</th><th>Aksi</th></tr></thead>
+        <tbody id="transfer-body"></tbody>
+      </table></div>
+      <p class="text-sm font-bold">Total unit: <span id="transfer-total">0</span></p>
+      <p id="transfer-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+      <div class="flex gap-2"><button data-go="stok" type="button" class="btn">Batal</button><button id="transfer-submit" type="submit" class="btn btn-primary flex-1">Kirim Transfer</button></div>
+    </form>
+  </div>
 </section>
 
 <!-- 14 PEMBELIAN -->
