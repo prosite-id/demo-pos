@@ -18,6 +18,11 @@ import {
   statusClass, statusLabel, validateReversal,
 } from "./reversals.mjs";
 import {
+  MAX_LINES, STOCK_PAGE_SIZE, addReceiptLine, lastStockOffset, opnameDifference, opnamePayload, parseCount, parseUnitCost,
+  receiptPayload, receiptTotal, removeReceiptLine, signed, stockQuery, stockStatus, updateReceiptLine, validateOpname,
+  validateReceipt,
+} from "./stock.mjs";
+import {
   credentialsPayload, editPayload, needsBranch, needsPin, newUserPayload,
   validateCredentials, validateEdit, validateNewUser,
 } from "./users.mjs";
@@ -117,6 +122,9 @@ function render() {
     if (id === "transaksi-ditahan") openHeldScreen();
     if (id === "riwayat") openHistoryScreen();
     if (id === "persetujuan") openReversalScreen();
+    if (id === "stok") openStock();
+    if (id === "penerimaan-barang") openReceipt();
+    if (id === "stok-opname") openOpname();
     if (id === "master-produk") openProducts();
     if (id === "form-produk") openProductForm(editingProduct);
     if (id === "buka-shift") openShiftScreen();
@@ -1511,6 +1519,458 @@ async function submitReversal(e) {
   }
 }
 
+// ---- Stok, Penerimaan Barang, dan Stok Opname (layar 10, 11, dan 12) ----
+
+// Server memakai 403 juga untuk pengguna tanpa cabang; pesannya lebih informatif daripada pesan umum.
+const stockError = reversalError;
+const myBranchId = () => me()?.branch_id || 0;
+const NO_BRANCH = "Akun Anda belum terikat ke cabang, jadi stok cabang belum bisa dikelola.";
+
+let stockItems = [];
+let stockTotal = 0;
+let stockOffset = 0;
+let stockText = "";
+let stockSeq = 0; // jawaban daftar yang lebih lama dari permintaan terakhir diabaikan
+let stockSummarySeq = 0;
+const stockMsg = (text, cls) => showText($("#stock-msg"), text, cls);
+// Kepala Toko hanya melihat cabangnya sendiri; Owner memilih cabang.
+const stockBranchId = () => (getRole() === "owner" ? Number($("#stock-branch").value) || 0 : myBranchId());
+
+function renderStock() {
+  const body = $("#stock-body");
+  body.replaceChildren();
+  for (const it of stockItems) {
+    tableRow(body, (cell) => {
+      cell(it.name);
+      cell(it.sku);
+      cell(formatNumber(it.quantity));
+      cell(formatNumber(it.minimum));
+      const status = stockStatus(it);
+      cell("").append(el("span", `badge ${status.cls}`.trim(), status.label));
+    });
+  }
+  if (!stockItems.length) emptyRow(body, 5, "Produk tidak ditemukan.");
+  $("#stock-range").textContent = stockItems.length
+    ? `${stockOffset + 1}–${stockOffset + stockItems.length} dari ${stockTotal} produk`
+    : "";
+  $("#stock-prev").disabled = stockOffset === 0;
+  $("#stock-next").disabled = stockOffset + stockItems.length >= stockTotal;
+}
+
+async function loadStock() {
+  const seq = ++stockSeq;
+  const token = api.session()?.token;
+  const branchId = stockBranchId();
+  if (!branchId) {
+    stockItems = [];
+    stockTotal = 0;
+    renderStock();
+    return stockMsg(getRole() === "owner" ? "Belum ada cabang aktif." : NO_BRANCH, "text-red-600");
+  }
+  try {
+    const r = await api.listStock(branchId, stockQuery({ q: stockText, low: $("#stock-low").checked, offset: stockOffset }));
+    if (seq !== stockSeq || api.session()?.token !== token || currentId() !== "stok") return;
+    const lastOffset = lastStockOffset(r.total);
+    if (!r.items.length && lastOffset < stockOffset) {
+      stockOffset = lastOffset; // halaman yang diminta sudah kosong: mundur ke halaman terakhir yang ada
+      return loadStock();
+    }
+    stockItems = r.items;
+    stockTotal = r.total;
+    renderStock();
+  } catch (ex) {
+    if (seq === stockSeq && ex.status !== 401) stockMsg(stockError(ex), "text-red-600");
+  }
+}
+
+// Ringkasan tidak tergantung pencarian: jumlah seluruh produk aktif dan yang di bawah minimum di cabang itu.
+async function loadStockSummary() {
+  const seq = ++stockSummarySeq;
+  const token = api.session()?.token;
+  const branchId = stockBranchId();
+  if (!branchId) return;
+  try {
+    const [all, low] = await Promise.all([api.listStock(branchId, { limit: 1 }), api.listStock(branchId, { limit: 1, low: true })]);
+    if (seq !== stockSummarySeq || api.session()?.token !== token || currentId() !== "stok") return;
+    $("#stock-kpi-total").textContent = formatNumber(all.total);
+    $("#stock-kpi-low").textContent = formatNumber(low.total);
+  } catch {
+    // ringkasan tetap "—"; galat yang sama sudah tampil dari pemuatan daftar
+  }
+}
+
+function refreshStock() {
+  loadStock();
+  loadStockSummary();
+}
+
+// Hanya cabang aktif yang ditawarkan kepada Owner.
+async function loadStockBranches() {
+  const token = api.session()?.token;
+  try {
+    const list = (await api.listBranches()).filter((b) => b.active);
+    if (api.session()?.token !== token || currentId() !== "stok") return false;
+    $("#stock-branch").replaceChildren(...list.map((b) => new Option(`${b.name} (${b.code})`, String(b.id))));
+    return true;
+  } catch (ex) {
+    if (ex.status !== 401) stockMsg(`Daftar cabang gagal dimuat. ${errorMessage(ex)}`, "text-red-600");
+    return false;
+  }
+}
+
+async function openStock() {
+  stockOffset = stockTotal = 0;
+  stockText = "";
+  stockItems = [];
+  $("#stock-q").value = "";
+  $("#stock-low").checked = false;
+  $("#stock-kpi-total").textContent = $("#stock-kpi-low").textContent = "—";
+  stockMsg("");
+  renderStock();
+  $("#stock-next").disabled = true; // belum dimuat
+  if (getRole() === "owner" && !(await loadStockBranches())) return;
+  refreshStock();
+}
+
+function searchStock(e) {
+  e.preventDefault();
+  stockText = $("#stock-q").value.trim();
+  stockOffset = 0;
+  stockMsg("");
+  loadStock();
+}
+
+function pageStock(step) {
+  stockOffset = Math.max(0, stockOffset + step * STOCK_PAGE_SIZE);
+  stockMsg("");
+  loadStock();
+}
+
+// -- Penerimaan barang --
+
+let goodsLines = []; // [{ productId, sku, name, quantity, unitCost }] (string dari formulir)
+let receiptFound = []; // hasil pencarian produk yang belum dipilih
+let receiptSeq = 0;
+let receiptSaving = false;
+const receiptError = (text) => showText($("#receipt-error"), text, "text-red-600");
+const receiptSearchMsg = (text, cls) => showText($("#receipt-search-msg"), text, cls);
+
+function lineSubtotalText(l) {
+  const qty = parseCount(l.quantity);
+  const cost = parseUnitCost(l.unitCost);
+  return qty === null || cost === null ? "—" : formatRupiah(qty * cost);
+}
+
+function lineInput(l, field, label, width) {
+  const input = el("input", `inp ${width}`);
+  input.value = l[field];
+  input.inputMode = "numeric";
+  input.autocomplete = "off";
+  input.dataset.lineId = String(l.productId);
+  input.dataset.lineField = field;
+  input.setAttribute("aria-label", `${label} ${l.name}`);
+  return input;
+}
+
+function renderReceiptTotal() {
+  $("#receipt-total").textContent = formatRupiah(receiptTotal(goodsLines));
+}
+
+function renderGoodsLines() {
+  const body = $("#receipt-body");
+  body.replaceChildren();
+  for (const l of goodsLines) {
+    tableRow(body, (cell) => {
+      cell(`${l.name} (${l.sku})`);
+      cell("").append(lineInput(l, "quantity", "Jumlah diterima", "!w-24"));
+      cell("").append(lineInput(l, "unitCost", "Harga beli", "!w-32"));
+      cell(lineSubtotalText(l)).dataset.subtotal = String(l.productId);
+      cell("").append(rowAction("receiptAction", "Hapus", "remove", l.productId, "btn-danger"));
+    });
+  }
+  if (!goodsLines.length) emptyRow(body, 5, "Belum ada barang. Cari atau scan barang di atas.");
+  renderReceiptTotal();
+}
+
+function renderReceiptResults() {
+  const list = $("#receipt-results");
+  list.replaceChildren();
+  for (const p of receiptFound) {
+    const li = el("li", "py-2 flex items-center justify-between gap-2");
+    li.append(el("span", "", `${p.name} (${p.sku})`), rowAction("receiptAction", "Tambah", "add", p.id));
+    list.append(li);
+  }
+  list.classList.toggle("hidden", !receiptFound.length);
+}
+
+function addReceiptProduct(product) {
+  goodsLines = addReceiptLine(goodsLines, product);
+  receiptFound = [];
+  receiptError("");
+  renderReceiptResults();
+  renderGoodsLines();
+  $(`[data-line-id="${product.id}"][data-line-field="quantity"]`)?.focus();
+}
+
+function openReceipt() {
+  goodsLines = [];
+  receiptFound = [];
+  receiptSeq++;
+  $("#receipt-form").reset();
+  $("#receipt-q").value = "";
+  receiptError("");
+  receiptSearchMsg("");
+  $("#receipt-done").classList.add("hidden");
+  $("#receipt-panel").classList.remove("hidden");
+  renderReceiptResults();
+  renderGoodsLines();
+  $("#receipt-q").focus();
+}
+
+async function searchReceiptProducts(e) {
+  e.preventDefault();
+  const q = $("#receipt-q").value.trim();
+  receiptSearchMsg("");
+  if (!q) return;
+  const seq = ++receiptSeq;
+  const token = api.session()?.token;
+  try {
+    const r = await api.listProducts({ q, limit: 10 });
+    if (seq !== receiptSeq || api.session()?.token !== token || currentId() !== "penerimaan-barang") return;
+    // Hasil scan (barcode/SKU persis) langsung masuk ke daftar penerimaan.
+    const exact = r.items.filter((p) => p.barcode === q || p.sku === q.toUpperCase());
+    if (exact.length === 1) {
+      $("#receipt-q").value = "";
+      return addReceiptProduct(exact[0]);
+    }
+    receiptFound = r.items;
+    renderReceiptResults();
+    if (!r.items.length) receiptSearchMsg("Barang tidak ditemukan.", "text-red-600");
+  } catch (ex) {
+    if (seq === receiptSeq && ex.status !== 401) receiptSearchMsg(stockError(ex), "text-red-600");
+  }
+}
+
+function receiptAction(btn) {
+  const id = Number(btn.dataset.rowId);
+  if (btn.dataset.receiptAction === "remove") {
+    goodsLines = removeReceiptLine(goodsLines, id);
+    return renderGoodsLines();
+  }
+  const product = receiptFound.find((p) => p.id === id);
+  if (product) addReceiptProduct(product);
+}
+
+async function submitReceipt(e) {
+  e.preventDefault();
+  if (receiptSaving) return;
+  const reference = $("#sj").value;
+  const errors = validateReceipt(reference, goodsLines);
+  if (errors.length) return receiptError(errors.join(" "));
+  receiptError("");
+  const token = api.session()?.token;
+  const stale = () => api.session()?.token !== token || currentId() !== "penerimaan-barang";
+  const count = goodsLines.length;
+  const btn = $("#receipt-submit");
+  receiptSaving = true;
+  btn.disabled = true;
+  try {
+    const rc = await api.createReceipt(receiptPayload(reference, goodsLines));
+    if (stale()) return;
+    goodsLines = [];
+    receiptFound = [];
+    renderReceiptResults();
+    renderGoodsLines();
+    $("#receipt-done-msg").textContent =
+      `Penerimaan ${rc.number} tersimpan: ${count} barang senilai ${formatRupiah(rc.total)}. Stok bertambah dan harga beli produk diperbarui.`;
+    $("#receipt-done").classList.remove("hidden");
+    $("#receipt-panel").classList.add("hidden");
+  } catch (ex) {
+    if (ex.status === 401 || stale()) return;
+    // Galat jaringan: penerimaan bisa saja sudah tercatat, jadi jangan diulang sebelum stok diperiksa.
+    const hint = ex instanceof ApiError ? "" : " Penerimaan mungkin sudah tercatat; periksa stok sebelum mengulang.";
+    receiptError(stockError(ex) + hint);
+  } finally {
+    receiptSaving = false;
+    btn.disabled = false;
+  }
+}
+
+// -- Stok opname --
+
+let opnameItems = [];
+let opnameTotal = 0;
+let opnameOffset = 0;
+let opnameText = "";
+let opnameSeq = 0;
+let opnameSaving = false;
+let opnameCounts = new Map(); // product_id -> { name, system, physical }; bertahan antarhalaman sampai disimpan
+const opnameMsg = (text, cls) => showText($("#opname-msg"), text, cls);
+
+function showDifference(td, system, physical) {
+  const blank = physical.trim() === "";
+  const d = blank ? null : opnameDifference(system, physical);
+  td.textContent = blank ? "" : d === null ? "tidak sah" : signed(d);
+  td.className = d > 0 ? "text-green-700 font-bold" : d < 0 ? "text-red-600 font-bold" : "";
+}
+
+function renderOpnameCount() {
+  const n = [...opnameCounts.values()].filter((c) => c.physical.trim() !== "").length;
+  $("#opname-count").textContent = n ? `${n} barang sudah diisi (maksimal ${MAX_LINES} per sesi).` : "";
+}
+
+function renderOpname() {
+  const body = $("#opname-body");
+  body.replaceChildren();
+  for (const it of opnameItems) {
+    tableRow(body, (cell) => {
+      cell(`${it.name} (${it.sku})`);
+      cell(formatNumber(it.quantity));
+      const input = el("input", "inp !w-24");
+      input.inputMode = "numeric";
+      input.autocomplete = "off";
+      input.dataset.countId = String(it.product_id);
+      input.setAttribute("aria-label", `Fisik ${it.name}`);
+      const kept = opnameCounts.get(it.product_id);
+      input.value = kept ? kept.physical : "";
+      cell("").append(input);
+      const diff = cell("");
+      diff.dataset.diff = "";
+      showDifference(diff, it.quantity, input.value);
+    });
+  }
+  if (!opnameItems.length) emptyRow(body, 4, "Produk tidak ditemukan.");
+  $("#opname-range").textContent = opnameItems.length
+    ? `${opnameOffset + 1}–${opnameOffset + opnameItems.length} dari ${opnameTotal} produk`
+    : "";
+  $("#opname-prev").disabled = opnameOffset === 0;
+  $("#opname-next").disabled = opnameOffset + opnameItems.length >= opnameTotal;
+  renderOpnameCount();
+}
+
+async function loadOpname() {
+  const seq = ++opnameSeq;
+  const token = api.session()?.token;
+  const branchId = myBranchId();
+  if (!branchId) {
+    opnameItems = [];
+    opnameTotal = 0;
+    renderOpname();
+    return opnameMsg(NO_BRANCH, "text-red-600");
+  }
+  try {
+    const r = await api.listStock(branchId, { q: opnameText, limit: STOCK_PAGE_SIZE, offset: opnameOffset });
+    if (seq !== opnameSeq || api.session()?.token !== token || currentId() !== "stok-opname") return;
+    const lastOffset = lastStockOffset(r.total);
+    if (!r.items.length && lastOffset < opnameOffset) {
+      opnameOffset = lastOffset;
+      return loadOpname();
+    }
+    opnameItems = r.items;
+    opnameTotal = r.total;
+    renderOpname();
+  } catch (ex) {
+    if (seq === opnameSeq && ex.status !== 401) opnameMsg(stockError(ex), "text-red-600");
+  }
+}
+
+function openOpname() {
+  opnameOffset = opnameTotal = 0;
+  opnameText = "";
+  opnameItems = [];
+  opnameCounts = new Map();
+  $("#opname-q").value = "";
+  $("#opname-done").classList.add("hidden");
+  opnameMsg("");
+  renderOpname();
+  $("#opname-next").disabled = true; // belum dimuat
+  loadOpname();
+}
+
+function searchOpname(e) {
+  e.preventDefault();
+  opnameText = $("#opname-q").value.trim();
+  opnameOffset = 0;
+  opnameMsg("");
+  loadOpname();
+}
+
+function pageOpname(step) {
+  opnameOffset = Math.max(0, opnameOffset + step * STOCK_PAGE_SIZE);
+  opnameMsg("");
+  loadOpname();
+}
+
+function showOpnameResult(items) {
+  const body = $("#opname-done-body");
+  body.replaceChildren();
+  let differing = 0;
+  for (const it of items) {
+    if (it.difference !== 0) differing++;
+    tableRow(body, (cell) => {
+      cell(`${it.name} (${it.sku})`);
+      cell(formatNumber(it.system_quantity));
+      cell(formatNumber(it.physical_quantity));
+      showDifference(cell(""), it.system_quantity, String(it.physical_quantity));
+    });
+  }
+  $("#opname-done-msg").textContent = `Opname tersimpan untuk ${items.length} barang; ${differing} berselisih. Stok sistem sudah diganti jumlah fisik.`;
+  $("#opname-done").classList.remove("hidden");
+}
+
+async function submitOpname(e) {
+  e.preventDefault();
+  if (opnameSaving) return;
+  const errors = validateOpname(opnameCounts);
+  if (errors.length) return opnameMsg(errors.join(" "), "text-red-600");
+  opnameMsg("");
+  const token = api.session()?.token;
+  const stale = () => api.session()?.token !== token || currentId() !== "stok-opname";
+  const btn = $("#opname-submit");
+  opnameSaving = true;
+  btn.disabled = true;
+  try {
+    const r = await api.createOpname(opnamePayload(opnameCounts));
+    if (stale()) return;
+    opnameCounts = new Map();
+    showOpnameResult(r.items ?? []);
+    renderOpname();
+    loadOpname(); // stok sistem sudah berubah
+    window.scrollTo(0, 0);
+  } catch (ex) {
+    if (ex.status === 401 || stale()) return;
+    // Galat jaringan: opname bisa saja sudah tercatat, jadi jangan diulang sebelum stok diperiksa.
+    const hint = ex instanceof ApiError ? "" : " Opname mungkin sudah tercatat; muat ulang layar ini dan periksa stok sebelum mengulang.";
+    opnameMsg(stockError(ex) + hint, "text-red-600");
+  } finally {
+    opnameSaving = false;
+    btn.disabled = false;
+  }
+}
+
+// Isian jumlah/harga diperbarui di tempat (tanpa render ulang) agar fokus ketikan tidak hilang.
+document.addEventListener("input", (e) => {
+  const line = e.target.closest?.("[data-line-field]");
+  if (line) {
+    const id = Number(line.dataset.lineId);
+    goodsLines = updateReceiptLine(goodsLines, id, { [line.dataset.lineField]: line.value });
+    const l = goodsLines.find((x) => x.productId === id);
+    const cell = $(`[data-subtotal="${id}"]`);
+    if (l && cell) cell.textContent = lineSubtotalText(l);
+    return renderReceiptTotal();
+  }
+  const count = e.target.closest?.("[data-count-id]");
+  if (count) {
+    const id = Number(count.dataset.countId);
+    const item = opnameItems.find((i) => i.product_id === id);
+    if (!item) return;
+    if (count.value.trim() === "") opnameCounts.delete(id);
+    else opnameCounts.set(id, { name: item.name, system: item.quantity, physical: count.value });
+    showDifference(count.closest("tr").querySelector("[data-diff]"), item.quantity, count.value);
+    renderOpnameCount();
+  }
+});
+
 document.addEventListener("click", (e) => {
   const goEl = e.target.closest("[data-go]");
   if (goEl) {
@@ -1544,6 +2004,13 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#registers-close")) return closeRegisters();
   const productBtn = e.target.closest("[data-product-action]");
   if (productBtn) return productAction(productBtn);
+  if (e.target.closest("#stock-prev")) return pageStock(-1);
+  if (e.target.closest("#stock-next")) return pageStock(1);
+  if (e.target.closest("#opname-prev")) return pageOpname(-1);
+  if (e.target.closest("#opname-next")) return pageOpname(1);
+  if (e.target.closest("#receipt-again")) return openReceipt();
+  const receiptBtn = e.target.closest("[data-receipt-action]");
+  if (receiptBtn) return receiptAction(receiptBtn);
   if (e.target.closest("#products-prev")) return pageProducts(-1);
   if (e.target.closest("#products-next")) return pageProducts(1);
   const width = e.target.closest("[data-receipt-width]");
@@ -1601,6 +2068,8 @@ const REAL_FORMS = {
   "branch-form": saveBranch, "register-form": saveRegister, "product-search": searchProducts, "product-form": saveProduct,
   "shift-open-form": submitOpenShift, "shift-close-form": submitCloseShift,
   "sale-search": submitSaleSearch, "pay-form": submitPayment, "reversal-form": submitReversal,
+  "stock-search": searchStock, "receipt-search": searchReceiptProducts, "receipt-form": submitReceipt,
+  "opname-search": searchOpname, "opname-form": submitOpname,
 };
 document.addEventListener("submit", (e) => {
   const handler = REAL_FORMS[e.target.id];
@@ -1621,6 +2090,16 @@ $("#history-status").addEventListener("change", () => {
   loadHistory();
 });
 $("#spv-type").addEventListener("change", syncSecretType);
+$("#stock-low").addEventListener("change", () => {
+  stockOffset = 0;
+  stockMsg("");
+  loadStock();
+});
+$("#stock-branch").addEventListener("change", () => {
+  stockOffset = 0;
+  stockMsg("");
+  refreshStock();
+});
 
 $("#screen-count").textContent = String(SCREENS.length);
 window.addEventListener("hashchange", render);
