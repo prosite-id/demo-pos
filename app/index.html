@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>POS Modern</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { theme: { extend: { fontFamily: { sans: ['"Plus Jakarta Sans"', "system-ui", "sans-serif"] } } } };
+  </script>
+  <style type="text/tailwindcss">
+    @layer components {
+      .card { @apply bg-white border border-slate-200 rounded-2xl p-4; }
+      .btn { @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border border-slate-200 bg-white text-slate-800 hover:border-teal-700 active:scale-95 transition; }
+      .btn-primary { @apply bg-teal-700 border-teal-700 text-white hover:bg-teal-800; }
+      .btn-danger { @apply text-red-600 border-red-200 hover:border-red-600; }
+      .inp { @apply w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm focus:outline-none focus:border-teal-700; }
+      .lbl { @apply block text-xs font-semibold text-slate-500 mb-1; }
+      .tbl { @apply w-full text-sm text-left; }
+      .tbl th { @apply px-3 py-2 text-xs font-bold text-slate-500 bg-slate-50 whitespace-nowrap; }
+      .tbl td { @apply px-3 py-2.5 border-t border-slate-100 whitespace-nowrap; }
+      .badge { @apply inline-block px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600; }
+      .b-ok { @apply bg-green-100 text-green-700; }
+      .b-warn { @apply bg-amber-100 text-amber-700; }
+      .b-bad { @apply bg-red-100 text-red-700; }
+      .kpi { @apply card; }
+      .kpi p:first-child { @apply text-xs font-semibold text-slate-500; }
+      .kpi p:last-child { @apply text-xl font-extrabold mt-1; }
+      .nav-group { @apply text-[11px] font-bold uppercase tracking-wide text-slate-400 mt-4 mb-1 px-3 w-full lg:block hidden; }
+      .nav-link { @apply px-3 py-2 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 whitespace-nowrap; }
+      .nav-active { @apply bg-teal-50 text-teal-700; }
+      .no-nav aside { @apply hidden; }
+      .screen-tag { @apply text-[11px] font-bold text-teal-700 mb-1; }
+      .screen h2 { @apply text-xl font-extrabold tracking-tight; }
+      .screen > header { @apply mb-5; }
+      .screen > header p:last-child { @apply text-xs text-slate-500 mt-0.5; }
+    }
+  </style>
+</head>
+<body class="font-sans bg-slate-100 text-slate-900 antialiased">
+<div id="shell" class="min-h-screen flex flex-col">
+  <header class="sticky top-0 z-20 h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between">
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center text-sm font-extrabold">P</div>
+      <div class="leading-tight">
+        <h1 class="font-extrabold text-sm">POS Modern</h1>
+        <p class="text-[11px] text-slate-500">Toko Utama · Mockup <span id="screen-count">22</span> layar</p>
+      </div>
+    </div>
+    <div class="flex items-center gap-2">
+      <span id="role-badge" class="badge b-ok"></span>
+      <button id="logout" class="btn hidden !py-1.5 !px-3 text-xs">Keluar</button>
+    </div>
+  </header>
+
+  <div class="flex-1 flex flex-col lg:flex-row min-w-0">
+    <aside class="lg:w-60 shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 lg:sticky lg:top-14 lg:h-[calc(100vh-3.5rem)] overflow-auto">
+      <nav id="nav" aria-label="Menu utama" class="flex lg:flex-col gap-1 p-2 lg:p-3 overflow-x-auto"></nav>
+    </aside>
+
+    <main class="flex-1 min-w-0 p-4 sm:p-6 max-w-6xl w-full mx-auto">
+      <div id="denied" class="hidden card text-center py-10">
+        <h2 class="text-lg font-extrabold">Anda tidak berwenang membuka layar ini</h2>
+        <p class="text-sm text-slate-500 mt-1">Peran Anda tidak memiliki akses. Gunakan menu di samping atau masuk dengan peran lain.</p>
+        <a href="#/login" class="btn btn-primary mt-4">Ke halaman masuk</a>
+      </div>
+
+<!-- 01 MASUK -->
+<section data-screen="login" class="screen hidden max-w-md mx-auto">
+  <header class="text-center">
+    <p class="screen-tag">Layar 01 · Akses</p>
+    <h2>Masuk ke POS Modern</h2>
+    <p>Pilih peran lalu masukkan PIN. Mockup ini belum terhubung ke server.</p>
+  </header>
+  <form class="card space-y-4">
+    <div><label class="lbl" for="login-user">Nama pengguna</label><input id="login-user" class="inp" placeholder="mis. sari.kasir" autocomplete="username" /></div>
+    <div><label class="lbl" for="login-pin">PIN</label><input id="login-pin" class="inp" type="password" inputmode="numeric" maxlength="6" placeholder="••••••" autocomplete="current-password" /></div>
+    <p class="text-xs font-semibold text-slate-500">Masuk sebagai:</p>
+    <div class="grid gap-2">
+      <button type="button" data-login-role="kasir" class="btn btn-primary">Kasir</button>
+      <button type="button" data-login-role="kepala_toko" class="btn">Kepala Toko</button>
+      <button type="button" data-login-role="owner" class="btn">Owner</button>
+    </div>
+  </form>
+</section>
+
+<!-- 02 BUKA SHIFT -->
+<section data-screen="buka-shift" class="screen hidden max-w-lg">
+  <header><p class="screen-tag">Layar 02 · Kasir</p><h2>Buka Shift</h2><p>Hitung uang modal laci sebelum mulai berjualan.</p></header>
+  <form class="card space-y-4">
+    <div class="grid grid-cols-2 gap-3 text-sm">
+      <div><p class="lbl">Kasir</p><p class="font-bold">Sari Wulandari</p></div>
+      <div><p class="lbl">Tanggal / jam</p><p class="font-bold">22 Des 2026 · 08:00</p></div>
+    </div>
+    <div><label class="lbl" for="modal-awal">Uang modal awal (Rp)</label><input id="modal-awal" class="inp" inputmode="numeric" value="500.000" /></div>
+    <div><label class="lbl" for="catatan-shift">Catatan</label><input id="catatan-shift" class="inp" placeholder="Opsional" /></div>
+    <button data-go="penjualan" class="btn btn-primary w-full">Mulai Shift</button>
+  </form>
+</section>
+
+<!-- 03 PENJUALAN -->
+<section data-screen="penjualan" class="screen hidden">
+  <header><p class="screen-tag">Layar 03 · Kasir</p><h2>Penjualan</h2><p>Scan barcode atau cari nama barang. Harga mengikuti master produk dan tidak dapat diubah kasir.</p></header>
+  <div class="grid lg:grid-cols-3 gap-4">
+    <div class="lg:col-span-2 space-y-3">
+      <div class="flex gap-2">
+        <input class="inp" placeholder="Scan barcode atau cari nama barang…" aria-label="Cari barang" />
+        <button class="btn" type="button">Scan</button>
+      </div>
+      <div class="flex gap-2 overflow-x-auto text-xs font-bold">
+        <span class="btn btn-primary !py-1.5">Semua</span><span class="btn !py-1.5">Minuman</span><span class="btn !py-1.5">Makanan</span><span class="btn !py-1.5">Sembako</span><span class="btn !py-1.5">Rokok</span>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        <button class="card text-left"><p class="font-bold text-sm">Kopi Susu 250ml</p><p class="text-xs text-slate-500">8991001 · stok 42</p><p class="font-extrabold mt-2">Rp 8.500</p></button>
+        <button class="card text-left"><p class="font-bold text-sm">Roti Tawar Gandum</p><p class="text-xs text-slate-500">8991002 · stok 12</p><p class="font-extrabold mt-2">Rp 17.000</p></button>
+        <button class="card text-left"><p class="font-bold text-sm">Mi Instan Goreng</p><p class="text-xs text-slate-500">8991003 · stok 120</p><p class="font-extrabold mt-2">Rp 3.500</p></button>
+        <button class="card text-left"><p class="font-bold text-sm">Beras 5kg</p><p class="text-xs text-slate-500">8991004 · stok 6 <span class="badge b-warn">menipis</span></p><p class="font-extrabold mt-2">Rp 68.000</p></button>
+        <button class="card text-left"><p class="font-bold text-sm">Minyak Goreng 1L</p><p class="text-xs text-slate-500">8991005 · stok 30</p><p class="font-extrabold mt-2">Rp 19.500</p></button>
+        <button class="card text-left"><p class="font-bold text-sm">Air Mineral 600ml</p><p class="text-xs text-slate-500">8991006 · stok 200</p><p class="font-extrabold mt-2">Rp 4.000</p></button>
+      </div>
+    </div>
+    <aside class="card h-fit space-y-3" aria-label="Keranjang">
+      <h3 class="font-extrabold">Keranjang <span class="badge">3 item</span></h3>
+      <ul class="text-sm divide-y divide-slate-100">
+        <li class="py-2 flex justify-between"><span>Kopi Susu 250ml<br /><span class="text-xs text-slate-500">2 × Rp 8.500</span></span><b>Rp 17.000</b></li>
+        <li class="py-2 flex justify-between"><span>Mi Instan Goreng<br /><span class="text-xs text-slate-500">5 × Rp 3.500</span></span><b>Rp 17.500</b></li>
+        <li class="py-2 flex justify-between"><span>Beras 5kg<br /><span class="text-xs text-slate-500">1 × Rp 68.000</span></span><b>Rp 68.000</b></li>
+      </ul>
+      <div class="text-sm space-y-1 border-t border-slate-200 pt-3">
+        <p class="flex justify-between"><span>Subtotal</span><span>Rp 102.500</span></p>
+        <p class="flex justify-between text-green-700"><span>Promo Akhir Tahun 5%</span><span>− Rp 5.125</span></p>
+        <p class="flex justify-between text-lg font-extrabold"><span>Total</span><span>Rp 97.375</span></p>
+      </div>
+      <button data-go="pembayaran" class="btn btn-primary w-full">Bayar</button>
+      <div class="grid grid-cols-2 gap-2">
+        <button data-go="transaksi-ditahan" class="btn">Tahan</button>
+        <button data-go="tutup-shift" class="btn">Tutup Shift</button>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<!-- 04 PEMBAYARAN -->
+<section data-screen="pembayaran" class="screen hidden max-w-2xl">
+  <header><p class="screen-tag">Layar 04 · Kasir</p><h2>Pembayaran</h2><p>Total Rp 97.375. QRIS dan transfer lewat EDC/rekening dicatat manual: nominal dan nomor referensi.</p></header>
+  <form class="card space-y-4">
+    <div class="grid grid-cols-3 gap-2">
+      <button type="button" data-pay-method="tunai" class="btn btn-primary">Tunai</button>
+      <button type="button" data-pay-method="qris" class="btn">QRIS</button>
+      <button type="button" data-pay-method="transfer" class="btn">Transfer</button>
+    </div>
+    <div data-pay-panel="tunai" class="space-y-3">
+      <div><label class="lbl" for="uang-diterima">Uang diterima (Rp)</label><input id="uang-diterima" class="inp" inputmode="numeric" value="100.000" /></div>
+      <div class="flex gap-2 flex-wrap"><span class="btn !py-1.5">Uang pas</span><span class="btn !py-1.5">50.000</span><span class="btn !py-1.5">100.000</span><span class="btn !py-1.5">200.000</span></div>
+      <p class="flex justify-between text-lg font-extrabold"><span>Kembalian</span><span class="text-teal-700">Rp 2.625</span></p>
+    </div>
+    <div data-pay-panel="qris" class="hidden space-y-3">
+      <div><label class="lbl" for="qris-nominal">Nominal (Rp)</label><input id="qris-nominal" class="inp" inputmode="numeric" value="97.375" /></div>
+      <div><label class="lbl" for="qris-ref">Nomor referensi</label><input id="qris-ref" class="inp" placeholder="Dari layar EDC / aplikasi pembayaran" /></div>
+    </div>
+    <div data-pay-panel="transfer" class="hidden space-y-3">
+      <div><label class="lbl" for="trf-nominal">Nominal (Rp)</label><input id="trf-nominal" class="inp" inputmode="numeric" value="97.375" /></div>
+      <div><label class="lbl" for="trf-ref">Nomor referensi / bukti transfer</label><input id="trf-ref" class="inp" placeholder="Nomor referensi" /></div>
+    </div>
+    <div class="flex gap-2"><button data-go="penjualan" type="button" class="btn">Kembali</button><button data-go="struk" class="btn btn-primary flex-1">Selesaikan Pembayaran</button></div>
+  </form>
+</section>
+
+<!-- 05 STRUK -->
+<section data-screen="struk" class="screen hidden">
+  <header><p class="screen-tag">Layar 05 · Kasir</p><h2>Struk</h2><p>Pratinjau struk thermal. Pilih lebar kertas printer.</p></header>
+  <div class="grid md:grid-cols-2 gap-4 items-start">
+    <div class="card flex justify-center bg-slate-50">
+      <div id="receipt" class="bg-white border border-dashed border-slate-300 p-4 w-full font-mono text-xs space-y-1" style="max-width:300px">
+        <p class="text-center font-bold">POS MODERN — TOKO UTAMA</p>
+        <p class="text-center">Jl. Contoh No. 1</p>
+        <p class="border-t border-dashed border-slate-300 pt-1">INV-20261222-0042 · Kasir: Sari</p>
+        <p class="flex justify-between"><span>2 Kopi Susu 250ml</span><span>17.000</span></p>
+        <p class="flex justify-between"><span>5 Mi Instan Goreng</span><span>17.500</span></p>
+        <p class="flex justify-between"><span>1 Beras 5kg</span><span>68.000</span></p>
+        <p class="flex justify-between border-t border-dashed border-slate-300 pt-1"><span>Diskon</span><span>-5.125</span></p>
+        <p class="flex justify-between font-bold"><span>TOTAL</span><span>97.375</span></p>
+        <p class="flex justify-between"><span>Tunai</span><span>100.000</span></p>
+        <p class="flex justify-between"><span>Kembali</span><span>2.625</span></p>
+        <p class="text-center pt-2">Terima kasih</p>
+      </div>
+    </div>
+    <div class="card space-y-3">
+      <p class="lbl">Lebar kertas</p>
+      <div class="flex gap-2"><button type="button" data-receipt-width="58" class="btn">58 mm</button><button type="button" data-receipt-width="80" class="btn btn-primary">80 mm</button></div>
+      <button type="button" class="btn w-full" onclick="window.print()">Cetak Struk</button>
+      <button data-go="penjualan" class="btn btn-primary w-full">Transaksi Baru</button>
+      <button data-go="riwayat" class="btn w-full">Lihat Riwayat</button>
+    </div>
+  </div>
+</section>
+
+<!-- 06 TRANSAKSI DITAHAN -->
+<section data-screen="transaksi-ditahan" class="screen hidden">
+  <header><p class="screen-tag">Layar 06 · Kasir</p><h2>Transaksi Ditahan</h2><p>Transaksi yang disimpan sementara; lanjutkan kapan saja selama shift berjalan.</p></header>
+  <div class="grid sm:grid-cols-2 gap-3">
+    <div class="card"><p class="font-bold">Ditahan 09:12 · 4 item</p><p class="text-xs text-slate-500">Catatan: Pelanggan mengambil dompet</p><p class="font-extrabold mt-2">Rp 54.500</p><button data-go="penjualan" class="btn btn-primary w-full mt-3">Lanjutkan</button></div>
+    <div class="card"><p class="font-bold">Ditahan 09:40 · 2 item</p><p class="text-xs text-slate-500">Catatan: Menunggu pelanggan lain</p><p class="font-extrabold mt-2">Rp 23.000</p><button data-go="penjualan" class="btn btn-primary w-full mt-3">Lanjutkan</button></div>
+  </div>
+</section>
+
+<!-- 07 RIWAYAT -->
+<section data-screen="riwayat" class="screen hidden">
+  <header><p class="screen-tag">Layar 07 · Kasir / Kepala Toko / Owner</p><h2>Riwayat Transaksi</h2><p>Cetak ulang struk. Pembatalan hanya lewat persetujuan supervisor.</p></header>
+  <div class="card space-y-3">
+    <div class="flex flex-col sm:flex-row gap-2"><input class="inp" placeholder="Cari nomor invoice…" aria-label="Cari invoice" /><select class="inp sm:w-48" aria-label="Metode bayar"><option>Semua metode</option><option>Tunai</option><option>QRIS</option><option>Transfer</option></select></div>
+    <div class="overflow-x-auto"><table class="tbl">
+      <thead><tr><th>Invoice</th><th>Jam</th><th>Metode</th><th>Total</th><th>Status</th><th></th></tr></thead>
+      <tbody>
+        <tr><td>INV-0042</td><td>10:05</td><td>Tunai</td><td>Rp 97.375</td><td><span class="badge b-ok">Selesai</span></td><td class="space-x-1"><button data-go="struk" class="btn !py-1 !px-2 text-xs">Struk</button><button data-go="persetujuan" class="btn btn-danger !py-1 !px-2 text-xs">Ajukan void/refund</button></td></tr>
+        <tr><td>INV-0041</td><td>09:48</td><td>QRIS</td><td>Rp 45.000</td><td><span class="badge b-ok">Selesai</span></td><td class="space-x-1"><button data-go="struk" class="btn !py-1 !px-2 text-xs">Struk</button><button data-go="persetujuan" class="btn btn-danger !py-1 !px-2 text-xs">Ajukan void/refund</button></td></tr>
+        <tr><td>INV-0040</td><td>09:20</td><td>Transfer</td><td>Rp 210.000</td><td><span class="badge b-warn">Menunggu approval</span></td><td><button data-go="struk" class="btn !py-1 !px-2 text-xs">Struk</button></td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<!-- 08 TUTUP SHIFT -->
+<section data-screen="tutup-shift" class="screen hidden max-w-lg">
+  <header><p class="screen-tag">Layar 08 · Kasir</p><h2>Tutup Shift</h2><p>Cocokkan uang di laci dengan penjualan tunai.</p></header>
+  <form class="card space-y-4">
+    <dl class="text-sm space-y-1">
+      <div class="flex justify-between"><dt>Modal awal</dt><dd>Rp 500.000</dd></div>
+      <div class="flex justify-between"><dt>Penjualan tunai</dt><dd>Rp 1.245.000</dd></div>
+      <div class="flex justify-between"><dt>QRIS</dt><dd>Rp 830.000</dd></div>
+      <div class="flex justify-between"><dt>Transfer</dt><dd>Rp 410.000</dd></div>
+      <div class="flex justify-between font-extrabold border-t border-slate-200 pt-2"><dt>Seharusnya di laci</dt><dd>Rp 1.745.000</dd></div>
+    </dl>
+    <div><label class="lbl" for="uang-laci">Uang di laci (hitung fisik, Rp)</label><input id="uang-laci" class="inp" inputmode="numeric" value="1.740.000" /></div>
+    <p class="flex justify-between text-sm font-bold text-red-600"><span>Selisih</span><span>− Rp 5.000</span></p>
+    <button data-go="login" class="btn btn-primary w-full">Tutup Shift & Keluar</button>
+  </form>
+</section>
+
+<!-- 09 VOID / REFUND -->
+<section data-screen="persetujuan" class="screen hidden max-w-2xl">
+  <header><p class="screen-tag">Layar 09 · Kasir (ajukan) / Kepala Toko (setujui)</p><h2>Void / Refund</h2><p>Persetujuan memakai PIN atau akun supervisor. Kasir tidak dapat menghapus transaksi sendiri.</p></header>
+  <form class="card space-y-4">
+    <div class="text-sm"><p class="font-bold">INV-0042 · Rp 97.375 · Tunai</p><p class="text-xs text-slate-500">22 Des 2026 10:05 · Kasir: Sari</p></div>
+    <div class="grid grid-cols-2 gap-2"><label class="btn"><input type="radio" name="jenis" checked /> Void</label><label class="btn"><input type="radio" name="jenis" /> Refund</label></div>
+    <div><label class="lbl" for="alasan">Alasan</label><select id="alasan" class="inp"><option>Salah input barang</option><option>Pelanggan batal</option><option>Barang rusak</option></select></div>
+    <div><label class="lbl" for="pin-spv">PIN supervisor</label><input id="pin-spv" class="inp" type="password" inputmode="numeric" maxlength="6" placeholder="••••••" /></div>
+    <div class="flex gap-2"><button data-go="riwayat" type="button" class="btn">Batal</button><button data-go="riwayat" class="btn btn-danger flex-1">Setujui & Proses</button></div>
+  </form>
+  <div data-only="kepala_toko" class="card mt-4">
+    <h3 class="font-extrabold mb-2">Antrean persetujuan</h3>
+    <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Invoice</th><th>Diajukan</th><th>Jenis</th><th>Alasan</th></tr></thead><tbody>
+      <tr><td>INV-0040</td><td>Sari · 09:25</td><td>Refund</td><td>Barang rusak</td></tr>
+    </tbody></table></div>
+  </div>
+</section>
+
+<!-- 10 STOK -->
+<section data-screen="stok" class="screen hidden">
+  <header><p class="screen-tag">Layar 10 · Kepala Toko / Owner</p><h2>Stok & Peringatan Minimum</h2><p>Barang di bawah batas minimum ditandai agar segera dipesan.</p></header>
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+    <div class="kpi"><p>Total SKU</p><p>412</p></div><div class="kpi"><p>Di bawah minimum</p><p class="!text-red-600">7</p></div>
+    <div class="kpi"><p>Menipis</p><p class="!text-amber-600">15</p></div><div class="kpi"><p>Nilai persediaan</p><p>Rp 86,4 jt</p></div>
+  </div>
+  <div class="flex flex-wrap gap-2 mb-3">
+    <button data-go="penerimaan-barang" class="btn btn-primary">Penerimaan Barang</button><button data-go="stok-opname" class="btn">Stok Opname</button>
+    <button data-go="transfer-stok" class="btn">Transfer Stok</button><button data-go="buat-po" class="btn">Buat PO</button>
+  </div>
+  <div class="card overflow-x-auto"><table class="tbl">
+    <thead><tr><th>Barang</th><th>Stok</th><th>Minimum</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Beras 5kg</td><td>6</td><td>10</td><td><span class="badge b-bad">Di bawah minimum</span></td></tr>
+      <tr><td>Roti Tawar Gandum</td><td>12</td><td>10</td><td><span class="badge b-warn">Menipis</span></td></tr>
+      <tr><td>Kopi Susu 250ml</td><td>42</td><td>20</td><td><span class="badge b-ok">Aman</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 11 PENERIMAAN BARANG -->
+<section data-screen="penerimaan-barang" class="screen hidden">
+  <header><p class="screen-tag">Layar 11 · Kepala Toko</p><h2>Penerimaan Barang</h2><p>Menyimpan penerimaan otomatis menambah stok dan memperbarui harga beli.</p></header>
+  <form class="card space-y-4">
+    <div class="grid sm:grid-cols-3 gap-3">
+      <div><label class="lbl" for="po-ref">Dari PO</label><select id="po-ref" class="inp"><option>PO-0017 · PT Sumber Pangan</option><option>Tanpa PO</option></select></div>
+      <div><label class="lbl" for="sj">No. surat jalan</label><input id="sj" class="inp" placeholder="SJ-…" /></div>
+      <div><label class="lbl" for="tgl-terima">Tanggal terima</label><input id="tgl-terima" class="inp" type="date" value="2026-12-22" /></div>
+    </div>
+    <div class="overflow-x-auto"><table class="tbl">
+      <thead><tr><th>Barang</th><th>Dipesan</th><th>Diterima</th><th>Harga beli (Rp)</th></tr></thead>
+      <tbody>
+        <tr><td>Beras 5kg</td><td>30</td><td><input class="inp !w-20" value="30" aria-label="Jumlah diterima Beras" /></td><td><input class="inp !w-28" value="62.000" aria-label="Harga beli Beras" /></td></tr>
+        <tr><td>Minyak Goreng 1L</td><td>24</td><td><input class="inp !w-20" value="24" aria-label="Jumlah diterima Minyak" /></td><td><input class="inp !w-28" value="17.800" aria-label="Harga beli Minyak" /></td></tr>
+      </tbody>
+    </table></div>
+    <div class="flex gap-2"><button data-go="stok" type="button" class="btn">Batal</button><button data-go="pembelian" class="btn btn-primary flex-1">Simpan Penerimaan</button></div>
+  </form>
+</section>
+
+<!-- 12 STOK OPNAME -->
+<section data-screen="stok-opname" class="screen hidden">
+  <header><p class="screen-tag">Layar 12 · Kepala Toko</p><h2>Stok Opname</h2><p>Masukkan hasil hitung fisik; selisih dihitung otomatis.</p></header>
+  <form class="card space-y-4">
+    <div class="overflow-x-auto"><table class="tbl">
+      <thead><tr><th>Barang</th><th>Sistem</th><th>Fisik</th><th>Selisih</th></tr></thead>
+      <tbody>
+        <tr><td>Kopi Susu 250ml</td><td>42</td><td><input class="inp !w-20" value="42" aria-label="Fisik Kopi" /></td><td>0</td></tr>
+        <tr><td>Mi Instan Goreng</td><td>120</td><td><input class="inp !w-20" value="118" aria-label="Fisik Mi" /></td><td class="text-red-600 font-bold">−2</td></tr>
+        <tr><td>Air Mineral 600ml</td><td>200</td><td><input class="inp !w-20" value="203" aria-label="Fisik Air" /></td><td class="text-green-700 font-bold">+3</td></tr>
+      </tbody>
+    </table></div>
+    <div><label class="lbl" for="cat-opname">Catatan selisih</label><input id="cat-opname" class="inp" placeholder="Alasan selisih" /></div>
+    <div class="flex gap-2"><button data-go="stok" type="button" class="btn">Batal</button><button data-go="stok" class="btn btn-primary flex-1">Simpan Hasil Opname</button></div>
+  </form>
+</section>
+
+<!-- 13 TRANSFER STOK -->
+<section data-screen="transfer-stok" class="screen hidden max-w-2xl">
+  <header><p class="screen-tag">Layar 13 · Kepala Toko</p><h2>Transfer Stok Antar Cabang</h2><p>Dipakai setelah cabang baru dibuka.</p></header>
+  <form class="card space-y-4">
+    <div class="grid sm:grid-cols-2 gap-3">
+      <div><label class="lbl" for="dari">Dari</label><select id="dari" class="inp"><option>Toko Utama</option></select></div>
+      <div><label class="lbl" for="ke">Ke cabang</label><select id="ke" class="inp"><option>Cabang Baru (segera dibuka)</option></select></div>
+    </div>
+    <div class="grid grid-cols-3 gap-2 items-end"><div class="col-span-2"><label class="lbl" for="tf-barang">Barang</label><input id="tf-barang" class="inp" placeholder="Cari barang…" /></div><div><label class="lbl" for="tf-qty">Jumlah</label><input id="tf-qty" class="inp" inputmode="numeric" value="10" /></div></div>
+    <ul class="text-sm divide-y divide-slate-100"><li class="py-2 flex justify-between"><span>Air Mineral 600ml</span><b>24</b></li><li class="py-2 flex justify-between"><span>Mi Instan Goreng</span><b>40</b></li></ul>
+    <div class="flex gap-2"><button data-go="stok" type="button" class="btn">Batal</button><button data-go="stok" class="btn btn-primary flex-1">Kirim Transfer</button></div>
+  </form>
+</section>
+
+<!-- 14 PEMBELIAN -->
+<section data-screen="pembelian" class="screen hidden">
+  <header><p class="screen-tag">Layar 14 · Kepala Toko / Owner</p><h2>Pembelian ke Supplier</h2><p>Daftar PO sederhana dan statusnya.</p></header>
+  <div class="flex flex-wrap gap-2 mb-3"><button data-go="buat-po" class="btn btn-primary">Buat PO</button><button data-go="supplier" class="btn">Supplier</button></div>
+  <div class="card overflow-x-auto"><table class="tbl">
+    <thead><tr><th>No. PO</th><th>Supplier</th><th>Tanggal</th><th>Total</th><th>Status</th><th></th></tr></thead>
+    <tbody>
+      <tr><td>PO-0017</td><td>PT Sumber Pangan</td><td>20 Des 2026</td><td>Rp 2.288.000</td><td><span class="badge b-warn">Dipesan</span></td><td><button data-go="penerimaan-barang" class="btn !py-1 !px-2 text-xs">Terima barang</button></td></tr>
+      <tr><td>PO-0016</td><td>CV Minuman Jaya</td><td>15 Des 2026</td><td>Rp 1.140.000</td><td><span class="badge b-ok">Diterima</span></td><td></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 15 BUAT PO -->
+<section data-screen="buat-po" class="screen hidden max-w-3xl">
+  <header><p class="screen-tag">Layar 15 · Kepala Toko / Owner</p><h2>Buat PO</h2><p>Barang di bawah minimum diusulkan otomatis.</p></header>
+  <form class="card space-y-4">
+    <div><label class="lbl" for="po-supplier">Supplier</label><select id="po-supplier" class="inp"><option>PT Sumber Pangan</option><option>CV Minuman Jaya</option></select></div>
+    <div class="overflow-x-auto"><table class="tbl">
+      <thead><tr><th>Barang</th><th>Stok</th><th>Jumlah pesan</th><th>Harga beli terakhir</th></tr></thead>
+      <tbody><tr><td>Beras 5kg</td><td>6</td><td><input class="inp !w-20" value="30" aria-label="Jumlah pesan Beras" /></td><td>Rp 62.000</td></tr></tbody>
+    </table></div>
+    <div class="flex gap-2"><button data-go="pembelian" type="button" class="btn">Simpan Draf</button><button data-go="pembelian" class="btn btn-primary flex-1">Kirim PO</button></div>
+  </form>
+</section>
+
+<!-- 16 SUPPLIER -->
+<section data-screen="supplier" class="screen hidden">
+  <header><p class="screen-tag">Layar 16 · Kepala Toko / Owner</p><h2>Supplier</h2><p>Data pemasok untuk PO.</p></header>
+  <div class="grid sm:grid-cols-2 gap-3">
+    <div class="card"><p class="font-bold">PT Sumber Pangan</p><p class="text-xs text-slate-500">0812-0000-1111 · Tempo 14 hari</p><p class="text-xs mt-2">Beras, minyak, gula</p></div>
+    <div class="card"><p class="font-bold">CV Minuman Jaya</p><p class="text-xs text-slate-500">0813-0000-2222 · Tunai</p><p class="text-xs mt-2">Minuman kemasan</p></div>
+  </div>
+  <button data-go="pembelian" class="btn mt-4">Kembali ke Pembelian</button>
+</section>
+
+<!-- 17 DASHBOARD -->
+<section data-screen="dashboard" class="screen hidden">
+  <header><p class="screen-tag">Layar 17 · Owner</p><h2>Dashboard Semua Cabang</h2><p>Ringkasan hari ini; dapat dibuka dari tablet atau HP.</p></header>
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+    <div class="kpi"><p>Omzet hari ini</p><p>Rp 4,8 jt</p></div><div class="kpi"><p>Transaksi</p><p>86</p></div>
+    <div class="kpi"><p>Laba kotor</p><p>Rp 1,1 jt</p></div><div class="kpi"><p>Stok di bawah minimum</p><p class="!text-red-600">7</p></div>
+  </div>
+  <div class="card overflow-x-auto mb-4"><table class="tbl">
+    <thead><tr><th>Cabang</th><th>Omzet</th><th>Transaksi</th><th>Status</th></tr></thead>
+    <tbody><tr><td>Toko Utama</td><td>Rp 4.800.000</td><td>86</td><td><span class="badge b-ok">Buka</span></td></tr><tr><td>Cabang Baru</td><td>—</td><td>—</td><td><span class="badge">Belum buka</span></td></tr></tbody>
+  </table></div>
+  <div class="flex flex-wrap gap-2"><button data-go="laporan" class="btn btn-primary">Laporan</button><button data-go="master-produk" class="btn">Master Produk</button><button data-go="stok" class="btn">Stok</button></div>
+</section>
+
+<!-- 18 MASTER PRODUK -->
+<section data-screen="master-produk" class="screen hidden">
+  <header><p class="screen-tag">Layar 18 · Owner</p><h2>Master Produk</h2><p>Hanya Owner yang mengatur produk dan harga.</p></header>
+  <div class="flex flex-col sm:flex-row gap-2 mb-3"><input class="inp" placeholder="Cari nama / barcode…" aria-label="Cari produk" /><button data-go="form-produk" class="btn btn-primary shrink-0">Tambah Produk</button><button data-go="promo" class="btn shrink-0">Promo</button></div>
+  <div class="card overflow-x-auto"><table class="tbl">
+    <thead><tr><th>Barcode</th><th>Nama</th><th>Kategori</th><th>Harga beli</th><th>Harga jual</th><th>Min.</th><th></th></tr></thead>
+    <tbody>
+      <tr><td>8991001</td><td>Kopi Susu 250ml</td><td>Minuman</td><td>Rp 6.000</td><td>Rp 8.500</td><td>20</td><td><button data-go="form-produk" class="btn !py-1 !px-2 text-xs">Ubah</button></td></tr>
+      <tr><td>8991004</td><td>Beras 5kg</td><td>Sembako</td><td>Rp 62.000</td><td>Rp 68.000</td><td>10</td><td><button data-go="form-produk" class="btn !py-1 !px-2 text-xs">Ubah</button></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- 19 FORM PRODUK -->
+<section data-screen="form-produk" class="screen hidden max-w-2xl">
+  <header><p class="screen-tag">Layar 19 · Owner</p><h2>Form Produk & Harga</h2><p>Harga beli otomatis diperbarui dari penerimaan barang.</p></header>
+  <form class="card space-y-4">
+    <div class="grid sm:grid-cols-2 gap-3">
+      <div><label class="lbl" for="p-nama">Nama produk</label><input id="p-nama" name="nama" class="inp" value="Beras 5kg" /></div>
+      <div><label class="lbl" for="p-barcode">Barcode</label><input id="p-barcode" name="barcode" class="inp" value="8991004" /></div>
+      <div><label class="lbl" for="p-kat">Kategori</label><select id="p-kat" name="kategori" class="inp"><option>Sembako</option><option>Minuman</option></select></div>
+      <div><label class="lbl" for="p-min">Stok minimum</label><input id="p-min" name="stok_minimum" class="inp" inputmode="numeric" value="10" /></div>
+      <div><label class="lbl" for="p-hb">Harga beli (Rp)</label><input id="p-hb" name="harga_beli" class="inp" inputmode="numeric" value="62.000" /></div>
+      <div><label class="lbl" for="p-hj">Harga jual (Rp)</label><input id="p-hj" name="harga_jual" class="inp" inputmode="numeric" value="68.000" /></div>
+    </div>
+    <div class="flex gap-2"><button data-go="master-produk" type="button" class="btn">Batal</button><button data-go="master-produk" class="btn btn-primary flex-1">Simpan Produk</button></div>
+  </form>
+</section>
+
+<!-- 20 PROMO -->
+<section data-screen="promo" class="screen hidden">
+  <header><p class="screen-tag">Layar 20 · Owner</p><h2>Promo & Diskon</h2><p>Diskon berlaku otomatis di layar penjualan selama periode aktif.</p></header>
+  <div class="grid lg:grid-cols-2 gap-4">
+    <div class="card space-y-2">
+      <h3 class="font-extrabold">Promo berjalan</h3>
+      <p class="flex justify-between text-sm"><span>Promo Akhir Tahun · 5% semua barang</span><span class="badge b-ok">Aktif</span></p>
+      <p class="flex justify-between text-sm"><span>Beli 2 Kopi Susu hemat Rp 1.000</span><span class="badge">Terjadwal</span></p>
+    </div>
+    <form class="card space-y-3">
+      <h3 class="font-extrabold">Promo baru</h3>
+      <div><label class="lbl" for="promo-nama">Nama promo</label><input id="promo-nama" class="inp" /></div>
+      <div class="grid grid-cols-2 gap-3"><div><label class="lbl" for="promo-jenis">Jenis</label><select id="promo-jenis" class="inp"><option>Persen</option><option>Nominal</option></select></div><div><label class="lbl" for="promo-nilai">Nilai</label><input id="promo-nilai" class="inp" inputmode="numeric" /></div></div>
+      <div class="grid grid-cols-2 gap-3"><div><label class="lbl" for="promo-mulai">Mulai</label><input id="promo-mulai" class="inp" type="date" /></div><div><label class="lbl" for="promo-akhir">Selesai</label><input id="promo-akhir" class="inp" type="date" /></div></div>
+      <button class="btn btn-primary w-full">Simpan Promo</button>
+    </form>
+  </div>
+  <button data-go="master-produk" class="btn mt-4">Ke Master Produk</button>
+</section>
+
+<!-- 21 LAPORAN -->
+<section data-screen="laporan" class="screen hidden">
+  <header><p class="screen-tag">Layar 21 · Owner</p><h2>Laporan & Ekspor</h2><p>Omzet, HPP, dan laba kotor per periode dan cabang.</p></header>
+  <div class="card space-y-3 mb-4">
+    <div class="grid sm:grid-cols-4 gap-3">
+      <div><label class="lbl" for="lap-dari">Dari</label><input id="lap-dari" class="inp" type="date" value="2026-12-01" /></div>
+      <div><label class="lbl" for="lap-sampai">Sampai</label><input id="lap-sampai" class="inp" type="date" value="2026-12-22" /></div>
+      <div><label class="lbl" for="lap-cabang">Cabang</label><select id="lap-cabang" class="inp"><option>Semua cabang</option><option>Toko Utama</option></select></div>
+      <div class="flex items-end gap-2"><button class="btn flex-1">Excel</button><button class="btn flex-1">CSV</button></div>
+    </div>
+  </div>
+  <div class="grid grid-cols-3 gap-3 mb-4"><div class="kpi"><p>Omzet</p><p>Rp 96 jt</p></div><div class="kpi"><p>HPP</p><p>Rp 73 jt</p></div><div class="kpi"><p>Laba kotor</p><p class="!text-green-700">Rp 23 jt</p></div></div>
+  <div class="card overflow-x-auto mb-4"><table class="tbl">
+    <thead><tr><th>Tanggal</th><th>Omzet</th><th>HPP</th><th>Laba kotor</th></tr></thead>
+    <tbody><tr><td>21 Des</td><td>Rp 4.650.000</td><td>Rp 3.560.000</td><td>Rp 1.090.000</td></tr><tr><td>20 Des</td><td>Rp 5.120.000</td><td>Rp 3.900.000</td><td>Rp 1.220.000</td></tr></tbody>
+  </table></div>
+  <button data-go="dashboard" class="btn">Kembali ke Dashboard</button>
+</section>
+
+<!-- 22 PENGATURAN -->
+<section data-screen="pengaturan" class="screen hidden max-w-2xl">
+  <header><p class="screen-tag">Layar 22 · Owner</p><h2>Pengaturan</h2><p>Profil toko, printer struk, dan pengguna per peran.</p></header>
+  <form class="space-y-4">
+    <div class="card space-y-3"><h3 class="font-extrabold">Toko & struk</h3>
+      <div><label class="lbl" for="set-nama">Nama toko</label><input id="set-nama" class="inp" value="Toko Utama" /></div>
+      <div><label class="lbl" for="set-footer">Teks kaki struk</label><input id="set-footer" class="inp" value="Terima kasih" /></div>
+      <div><label class="lbl" for="set-lebar">Lebar kertas printer</label><select id="set-lebar" class="inp"><option>58 mm</option><option selected>80 mm</option></select></div>
+    </div>
+    <div class="card"><h3 class="font-extrabold mb-2">Pengguna & peran</h3>
+      <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Nama</th><th>Peran</th><th>Status</th></tr></thead><tbody>
+        <tr><td>Sari Wulandari</td><td>Kasir</td><td><span class="badge b-ok">Aktif</span></td></tr>
+        <tr><td>Budi Hartono</td><td>Kepala Toko</td><td><span class="badge b-ok">Aktif</span></td></tr>
+        <tr><td>Ryan</td><td>Owner</td><td><span class="badge b-ok">Aktif</span></td></tr>
+      </tbody></table></div>
+    </div>
+    <button data-go="dashboard" class="btn btn-primary w-full">Simpan Pengaturan</button>
+  </form>
+</section>
+
+    </main>
+  </div>
+</div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
