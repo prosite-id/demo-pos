@@ -201,6 +201,13 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     cancelPurchase: (id) => request("POST", `/api/purchases/${encodeURIComponent(id)}/cancel`),
     // Kepala Toko saja, PO cabangnya, status dipesan; boleh sebagian. Jawabannya penerimaan (nomor, total).
     receivePurchase: (id, body) => request("POST", `/api/purchases/${encodeURIComponent(id)}/receipts`, { body }),
+    // Promo: Owner saja. Daftar: { items, total }, terbaru dulu. Cakupan produk/cabang hanya bisa diisi saat
+    // membuat; PATCH mengubah nama, jenis, nilai, dan periode.
+    listPromos: ({ limit, offset } = {}) => request("GET", "/api/promos" + queryString({ limit, offset })),
+    createPromo: (p) => request("POST", "/api/promos", { body: p }),
+    updatePromo: (id, patch) => request("PATCH", `/api/promos/${encodeURIComponent(id)}`, { body: patch }),
+    setPromoActive: (id, active) => request("POST", `/api/promos/${encodeURIComponent(id)}/${active ? "activate" : "deactivate"}`),
+    getProduct: (id) => request("GET", productPath(id)),
     setMinimum: (branchId, productId, minimum) =>
       request("PUT", branchPath(branchId, `/stock/${encodeURIComponent(productId)}/minimum`), { body: { minimum } }),
   };

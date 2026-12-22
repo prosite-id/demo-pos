@@ -550,22 +550,33 @@
 </section>
 
 <!-- 20 PROMO -->
-<section data-screen="promo" class="screen hidden">
-  <header><p class="screen-tag">Layar 20 · Owner</p><h2>Promo & Diskon</h2><p>Diskon berlaku otomatis di layar penjualan selama periode aktif.</p></header>
-  <div class="grid lg:grid-cols-2 gap-4">
-    <div class="card space-y-2">
-      <h3 class="font-extrabold">Promo berjalan</h3>
-      <p class="flex justify-between text-sm"><span>Promo Akhir Tahun · 5% semua barang</span><span class="badge b-ok">Aktif</span></p>
-      <p class="flex justify-between text-sm"><span>Beli 2 Kopi Susu hemat Rp 1.000</span><span class="badge">Terjadwal</span></p>
-    </div>
-    <form class="card space-y-3">
-      <h3 class="font-extrabold">Promo baru</h3>
-      <div><label class="lbl" for="promo-nama">Nama promo</label><input id="promo-nama" class="inp" /></div>
-      <div class="grid grid-cols-2 gap-3"><div><label class="lbl" for="promo-jenis">Jenis</label><select id="promo-jenis" class="inp"><option>Persen</option><option>Nominal</option></select></div><div><label class="lbl" for="promo-nilai">Nilai</label><input id="promo-nilai" class="inp" inputmode="numeric" /></div></div>
-      <div class="grid grid-cols-2 gap-3"><div><label class="lbl" for="promo-mulai">Mulai</label><input id="promo-mulai" class="inp" type="date" /></div><div><label class="lbl" for="promo-akhir">Selesai</label><input id="promo-akhir" class="inp" type="date" /></div></div>
-      <button class="btn btn-primary w-full">Simpan Promo</button>
-    </form>
+<section data-screen="promo" class="screen hidden max-w-4xl">
+  <header><p class="screen-tag">Layar 20 · Owner</p><h2>Promo & Diskon</h2><p>Diskon berlaku otomatis di layar penjualan selama periode aktif; server yang menghitung potongannya. Kasir tidak bisa mengisi diskon sendiri.</p></header>
+  <div class="flex justify-end mb-3"><button id="promo-add" type="button" class="btn btn-primary">Promo Baru</button></div>
+  <p id="promo-msg" class="text-sm font-semibold mb-2 hidden" role="status"></p>
+  <div class="card overflow-x-auto"><table class="tbl">
+    <thead><tr><th>Nama</th><th>Potongan</th><th>Cakupan</th><th>Periode</th><th>Status</th><th>Aksi</th></tr></thead>
+    <tbody id="promo-body"></tbody>
+  </table></div>
+  <div class="flex items-center justify-between gap-2 mt-3">
+    <p id="promo-range" class="text-xs text-slate-500"></p>
+    <div class="flex gap-2"><button id="promo-prev" type="button" class="btn !py-1.5 text-xs">Sebelumnya</button><button id="promo-next" type="button" class="btn !py-1.5 text-xs">Berikutnya</button></div>
   </div>
+  <form id="promo-form" class="card hidden space-y-3 mt-4" novalidate>
+    <h3 id="promo-form-title" class="font-extrabold text-sm">Promo baru</h3>
+    <div class="grid sm:grid-cols-2 gap-3">
+      <div class="sm:col-span-2"><label class="lbl" for="promo-nama">Nama promo</label><input id="promo-nama" name="name" class="inp" autocomplete="off" maxlength="200" /></div>
+      <div><label class="lbl" for="promo-jenis">Jenis</label><select id="promo-jenis" name="type" class="inp"><option value="persen">Persen (% dari nilai baris)</option><option value="nominal">Nominal (Rp per satuan)</option></select></div>
+      <div><label class="lbl" for="promo-nilai">Nilai</label><input id="promo-nilai" name="value" class="inp" inputmode="numeric" autocomplete="off" /></div>
+      <div><label class="lbl" for="promo-mulai">Mulai</label><input id="promo-mulai" name="start" class="inp" type="date" /></div>
+      <div><label class="lbl" for="promo-akhir">Selesai</label><input id="promo-akhir" name="end" class="inp" type="date" /></div>
+      <div><label class="lbl" for="promo-cabang">Cabang</label><select id="promo-cabang" name="branch" class="inp"><option value="">Semua cabang</option></select></div>
+      <div><label class="lbl" for="promo-produk">Produk (SKU atau barcode)</label><input id="promo-produk" name="product" class="inp" autocomplete="off" spellcheck="false" maxlength="50" placeholder="Kosong = semua produk" /></div>
+    </div>
+    <p class="text-xs text-slate-500">Cakupan cabang dan produk tidak bisa diubah setelah promo dibuat; buat promo baru dan nonaktifkan yang lama. Bila beberapa promo cocok, diskon terbesar yang dipakai (tidak ditumpuk).</p>
+    <p id="promo-form-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+    <div class="flex gap-2"><button id="promo-cancel" type="button" class="btn">Batal</button><button id="promo-save" type="submit" class="btn btn-primary flex-1">Simpan Promo</button></div>
+  </form>
   <button data-go="master-produk" class="btn mt-4">Ke Master Produk</button>
 </section>
 
