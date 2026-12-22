@@ -12,6 +12,7 @@ import (
 	"app/internal/product"
 	"app/internal/sale"
 	"app/internal/shift"
+	"app/internal/stock"
 )
 
 func healthHandler(w http.ResponseWriter, _ *http.Request) {
@@ -40,7 +41,7 @@ func newServer(addr string, h http.Handler) *http.Server {
 }
 
 // newMux merakit rute API; dipisah dari main agar bisa dites.
-func newMux(svc *auth.Service, branches *branch.Service, products *product.Service, shifts *shift.Service, sales *sale.Service) *http.ServeMux {
+func newMux(svc *auth.Service, branches *branch.Service, products *product.Service, shifts *shift.Service, sales *sale.Service, stocks *stock.Service) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
 	authH := auth.NewHandler(svc)
@@ -49,6 +50,7 @@ func newMux(svc *auth.Service, branches *branch.Service, products *product.Servi
 	product.NewHandler(products, authH).Register(mux)
 	shift.NewHandler(shifts, authH).Register(mux)
 	sale.NewHandler(sales, authH).Register(mux)
+	stock.NewHandler(stocks, authH).Register(mux)
 	return mux
 }
 
@@ -79,5 +81,6 @@ func main() {
 	products := product.NewService(product.NewStore(conn))
 	shifts := shift.NewService(shift.NewStore(conn))
 	sales := sale.NewService(sale.NewStore(conn))
-	log.Fatal(newServer(addr, newMux(svc, branches, products, shifts, sales)).ListenAndServe())
+	stocks := stock.NewService(stock.NewStore(conn))
+	log.Fatal(newServer(addr, newMux(svc, branches, products, shifts, sales, stocks)).ListenAndServe())
 }
