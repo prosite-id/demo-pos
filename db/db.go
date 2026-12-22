@@ -14,15 +14,27 @@ import (
 //go:embed migrations/*.sql
 var migrasiFS embed.FS
 
-// Open membuka SQLite pada dsn (path berkas atau ":memory:") dengan foreign key aktif.
-func Open(dsn string) (*sql.DB, error) {
+// pragmaDSN dipasang lewat DSN agar berlaku di setiap koneksi pool, termasuk koneksi yang dibuka ulang.
+const pragmaDSN = "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)"
+
+// Open membuka SQLite pada path berkas atau ":memory:". Foreign key dan busy_timeout aktif di
+// setiap koneksi; berkas memakai mode WAL.
+func Open(path string) (*sql.DB, error) {
+	dsn := "file::memory:?" + pragmaDSN
+	memori := path == ":memory:"
+	if !memori {
+		esc := strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(path)
+		dsn = "file:" + esc + "?" + pragmaDSN + "&_pragma=journal_mode(WAL)"
+	}
 	conn, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
-	// Satu koneksi: pragma foreign_keys berlaku per koneksi, dan ":memory:" per koneksi.
-	conn.SetMaxOpenConns(1)
-	if _, err := conn.Exec("PRAGMA foreign_keys = ON"); err != nil {
+	if memori {
+		// Basis data memori hidup per koneksi, jadi pool dibatasi satu koneksi.
+		conn.SetMaxOpenConns(1)
+	}
+	if err := conn.Ping(); err != nil {
 		conn.Close()
 		return nil, err
 	}
