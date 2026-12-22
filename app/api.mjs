@@ -58,7 +58,8 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
   const store = createSessionStore(storage);
 
   // keep401: 401 berarti kredensial pihak lain salah (bukan sesi kasir berakhir); sesi tidak dihapus dan galatnya 422.
-  async function request(method, path, { body, auth = true, keep401 = false } = {}) {
+  // blob: jawaban berupa berkas (ekspor), bukan JSON.
+  async function request(method, path, { body, auth = true, keep401 = false, blob = false } = {}) {
     const headers = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (auth) {
@@ -72,7 +73,7 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     const res = await fetchFn(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (res.ok) {
       if (res.status === 204) return null;
-      return res.json();
+      return blob ? res.blob() : res.json();
     }
     let message = "";
     try {
@@ -207,6 +208,11 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     createPromo: (p) => request("POST", "/api/promos", { body: p }),
     updatePromo: (id, patch) => request("PATCH", `/api/promos/${encodeURIComponent(id)}`, { body: patch }),
     setPromoActive: (id, active) => request("POST", `/api/promos/${encodeURIComponent(id)}/${active ? "activate" : "deactivate"}`),
+    // Laporan omzet, HPP, dan laba kotor: Owner saja (memuat HPP). params: { from, to, branch_id, group_by } dengan
+    // tanggal YYYY-MM-DD; jawabannya { from, to, group_by, totals, rows }. Ekspor mengembalikan Blob (format csv/xlsx).
+    getSalesReport: (params) => request("GET", "/api/reports/sales" + queryString(params)),
+    exportSalesReport: (params, format) =>
+      request("GET", "/api/reports/sales/export" + queryString({ ...params, format }), { blob: true }),
     getProduct: (id) => request("GET", productPath(id)),
     setMinimum: (branchId, productId, minimum) =>
       request("PUT", branchPath(branchId, `/stock/${encodeURIComponent(productId)}/minimum`), { body: { minimum } }),

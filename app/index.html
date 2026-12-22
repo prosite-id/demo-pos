@@ -582,20 +582,29 @@
 
 <!-- 21 LAPORAN -->
 <section data-screen="laporan" class="screen hidden">
-  <header><p class="screen-tag">Layar 21 · Owner</p><h2>Laporan & Ekspor</h2><p>Omzet, HPP, dan laba kotor per periode dan cabang.</p></header>
-  <div class="card space-y-3 mb-4">
+  <header><p class="screen-tag">Layar 21 · Owner</p><h2>Laporan & Ekspor</h2><p>Omzet, HPP, dan laba kotor dari transaksi selesai (tanpa transaksi ditahan, void, dan refund) per periode dan cabang. Batas hari mengikuti waktu UTC server (07.00 WIB).</p></header>
+  <form id="report-form" class="card space-y-3 mb-4" novalidate>
     <div class="grid sm:grid-cols-4 gap-3">
-      <div><label class="lbl" for="lap-dari">Dari</label><input id="lap-dari" class="inp" type="date" value="2026-12-01" /></div>
-      <div><label class="lbl" for="lap-sampai">Sampai</label><input id="lap-sampai" class="inp" type="date" value="2026-12-22" /></div>
-      <div><label class="lbl" for="lap-cabang">Cabang</label><select id="lap-cabang" class="inp"><option>Semua cabang</option><option>Toko Utama</option></select></div>
-      <div class="flex items-end gap-2"><button class="btn flex-1">Excel</button><button class="btn flex-1">CSV</button></div>
+      <div><label class="lbl" for="lap-dari">Dari</label><input id="lap-dari" name="from" class="inp" type="date" /></div>
+      <div><label class="lbl" for="lap-sampai">Sampai</label><input id="lap-sampai" name="to" class="inp" type="date" /></div>
+      <div><label class="lbl" for="lap-cabang">Cabang</label><select id="lap-cabang" name="branch" class="inp"><option value="">Semua cabang</option></select></div>
+      <div><label class="lbl" for="lap-kelompok">Kelompokkan</label><select id="lap-kelompok" name="group" class="inp"><option value="day">Per hari</option><option value="branch">Per cabang</option><option value="product">Per produk</option></select></div>
     </div>
-  </div>
-  <div class="grid grid-cols-3 gap-3 mb-4"><div class="kpi"><p>Omzet</p><p>Rp 96 jt</p></div><div class="kpi"><p>HPP</p><p>Rp 73 jt</p></div><div class="kpi"><p>Laba kotor</p><p class="!text-green-700">Rp 23 jt</p></div></div>
-  <div class="card overflow-x-auto mb-4"><table class="tbl">
-    <thead><tr><th>Tanggal</th><th>Omzet</th><th>HPP</th><th>Laba kotor</th></tr></thead>
-    <tbody><tr><td>21 Des</td><td>Rp 4.650.000</td><td>Rp 3.560.000</td><td>Rp 1.090.000</td></tr><tr><td>20 Des</td><td>Rp 5.120.000</td><td>Rp 3.900.000</td><td>Rp 1.220.000</td></tr></tbody>
+    <p id="report-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+    <div class="flex flex-wrap gap-2">
+      <button id="report-show" type="submit" class="btn btn-primary">Tampilkan</button>
+      <button id="report-xlsx" type="button" class="btn" data-report-export="xlsx">Ekspor Excel</button>
+      <button id="report-csv" type="button" class="btn" data-report-export="csv">Ekspor CSV</button>
+    </div>
+  </form>
+  <p id="report-msg" class="text-sm font-semibold mb-2 hidden" role="status"></p>
+  <p id="report-period" class="text-xs text-slate-500 mb-2"></p>
+  <div id="report-cards" class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4"></div>
+  <div class="card overflow-x-auto mb-2"><table class="tbl">
+    <thead id="report-head"></thead>
+    <tbody id="report-body"></tbody>
   </table></div>
+  <p id="report-note" class="text-xs text-slate-500 mb-4"></p>
   <button data-go="dashboard" class="btn">Kembali ke Dashboard</button>
 </section>
 
