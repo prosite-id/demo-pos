@@ -86,14 +86,20 @@
 <!-- 02 BUKA SHIFT -->
 <section data-screen="buka-shift" class="screen hidden max-w-lg">
   <header><p class="screen-tag">Layar 02 · Kasir</p><h2>Buka Shift</h2><p>Hitung uang modal laci sebelum mulai berjualan.</p></header>
-  <form class="card space-y-4">
+  <div id="shift-running" class="card space-y-3 hidden">
+    <p class="font-bold">Shift Anda sedang berjalan.</p>
+    <p id="shift-running-info" class="text-sm text-slate-600"></p>
+    <div class="flex gap-2"><button data-go="tutup-shift" type="button" class="btn">Tutup Shift</button><button data-go="penjualan" type="button" class="btn btn-primary flex-1">Lanjut Berjualan</button></div>
+  </div>
+  <form id="shift-open-form" class="card space-y-4">
     <div class="grid grid-cols-2 gap-3 text-sm">
-      <div><p class="lbl">Kasir</p><p class="font-bold">Sari Wulandari</p></div>
-      <div><p class="lbl">Tanggal / jam</p><p class="font-bold">22 Des 2026 · 08:00</p></div>
+      <div><p class="lbl">Kasir</p><p id="shift-open-cashier" class="font-bold">—</p></div>
+      <div><p class="lbl">Tanggal / jam</p><p id="shift-open-time" class="font-bold">—</p></div>
     </div>
-    <div><label class="lbl" for="modal-awal">Uang modal awal (Rp)</label><input id="modal-awal" class="inp" inputmode="numeric" value="500.000" /></div>
-    <div><label class="lbl" for="catatan-shift">Catatan</label><input id="catatan-shift" class="inp" placeholder="Opsional" /></div>
-    <button data-go="penjualan" class="btn btn-primary w-full">Mulai Shift</button>
+    <div><label class="lbl" for="shift-register">Mesin kasir</label><select id="shift-register" name="register" class="inp" required></select></div>
+    <div><label class="lbl" for="modal-awal">Uang modal awal (Rp)</label><input id="modal-awal" name="opening_cash" class="inp" inputmode="numeric" placeholder="mis. 500.000" required /></div>
+    <p id="shift-open-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+    <button id="shift-open-submit" type="submit" class="btn btn-primary w-full">Mulai Shift</button>
   </form>
 </section>
 
@@ -222,18 +228,29 @@
 <!-- 08 TUTUP SHIFT -->
 <section data-screen="tutup-shift" class="screen hidden max-w-lg">
   <header><p class="screen-tag">Layar 08 · Kasir</p><h2>Tutup Shift</h2><p>Cocokkan uang di laci dengan penjualan tunai.</p></header>
-  <form class="card space-y-4">
+  <p id="shift-close-load-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+  <p id="shift-close-empty" class="card text-sm hidden">Tidak ada shift yang sedang berjalan. <a href="#/buka-shift" class="font-bold underline">Buka shift</a> lebih dulu.</p>
+  <form id="shift-close-form" class="card space-y-4 hidden">
     <dl class="text-sm space-y-1">
-      <div class="flex justify-between"><dt>Modal awal</dt><dd>Rp 500.000</dd></div>
-      <div class="flex justify-between"><dt>Penjualan tunai</dt><dd>Rp 1.245.000</dd></div>
-      <div class="flex justify-between"><dt>QRIS</dt><dd>Rp 830.000</dd></div>
-      <div class="flex justify-between"><dt>Transfer</dt><dd>Rp 410.000</dd></div>
-      <div class="flex justify-between font-extrabold border-t border-slate-200 pt-2"><dt>Seharusnya di laci</dt><dd>Rp 1.745.000</dd></div>
+      <div class="flex justify-between"><dt>Dibuka</dt><dd id="shift-close-opened">—</dd></div>
+      <div class="flex justify-between"><dt>Modal awal</dt><dd id="shift-close-opening">—</dd></div>
+      <div class="flex justify-between"><dt>Penjualan tunai</dt><dd id="shift-close-cash">—</dd></div>
+      <div class="flex justify-between font-extrabold border-t border-slate-200 pt-2"><dt>Seharusnya di laci</dt><dd id="shift-close-expected">—</dd></div>
     </dl>
-    <div><label class="lbl" for="uang-laci">Uang di laci (hitung fisik, Rp)</label><input id="uang-laci" class="inp" inputmode="numeric" value="1.740.000" /></div>
-    <p class="flex justify-between text-sm font-bold text-red-600"><span>Selisih</span><span>− Rp 5.000</span></p>
-    <button data-logout class="btn btn-primary w-full">Tutup Shift & Keluar</button>
+    <div><label class="lbl" for="uang-laci">Uang di laci (hitung fisik, Rp)</label><input id="uang-laci" name="closing_cash" class="inp" inputmode="numeric" required /></div>
+    <p class="flex justify-between text-sm font-bold"><span>Selisih</span><span id="shift-close-diff">—</span></p>
+    <p id="shift-close-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+    <button id="shift-close-submit" type="submit" class="btn btn-primary w-full">Tutup Shift</button>
   </form>
+  <div id="shift-close-done" class="card space-y-3 hidden">
+    <p class="font-bold text-green-700">Shift ditutup.</p>
+    <dl class="text-sm space-y-1">
+      <div class="flex justify-between"><dt>Seharusnya di laci</dt><dd id="shift-done-expected">—</dd></div>
+      <div class="flex justify-between"><dt>Uang di laci</dt><dd id="shift-done-closing">—</dd></div>
+      <div class="flex justify-between font-extrabold border-t border-slate-200 pt-2"><dt>Selisih</dt><dd id="shift-done-diff">—</dd></div>
+    </dl>
+    <button data-logout class="btn btn-primary w-full">Keluar</button>
+  </div>
 </section>
 
 <!-- 09 VOID / REFUND -->

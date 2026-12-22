@@ -140,6 +140,19 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     createProduct: (p) => request("POST", "/api/products", { body: p }),
     updateProduct: (id, patch) => request("PATCH", productPath(id), { body: patch }),
     setProductActive: (id, active) => request("POST", productPath(id, active ? "/activate" : "/deactivate")),
+    // Shift terbuka milik kasir yang masuk, atau null bila belum ada (server menjawab 404).
+    async currentShift() {
+      try {
+        return await request("GET", "/api/shifts/current");
+      } catch (ex) {
+        if (ex instanceof ApiError && ex.status === 404) return null;
+        throw ex;
+      }
+    },
+    openShift: (registerId, openingCash) =>
+      request("POST", "/api/shifts", { body: { register_id: registerId, opening_cash: openingCash } }),
+    closeShift: (id, closingCash) =>
+      request("POST", `/api/shifts/${encodeURIComponent(id)}/close`, { body: { closing_cash: closingCash } }),
     listStock: (branchId, { q, limit } = {}) => request("GET", branchPath(branchId, "/stock") + queryString({ q, limit })),
     setMinimum: (branchId, productId, minimum) =>
       request("PUT", branchPath(branchId, `/stock/${encodeURIComponent(productId)}/minimum`), { body: { minimum } }),
