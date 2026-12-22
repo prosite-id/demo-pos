@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+
+	"app/internal/promo"
 )
 
 var (
@@ -374,9 +376,37 @@ func openSale(tx *sql.Tx, cashierID int64, status string) (int64, error) {
 	return id, err
 }
 
-// addItems menyimpan baris dengan harga jual dan harga beli master saat ini, lalu mengisi subtotal/total.
+// lineDiscount mencari potongan promo terbaik untuk satu baris: promo aktif yang periodenya mencakup hari ini
+// dan berlaku untuk produk (atau semua produk) serta cabang transaksi (atau semua cabang). Promo tidak
+// ditumpuk; yang dipakai adalah yang potongannya terbesar.
+func lineDiscount(tx *sql.Tx, branchID, productID, price, quantity int64, today string) (int64, error) {
+	rows, err := tx.Query(`SELECT jenis, nilai FROM promo WHERE aktif = 1 AND mulai <= ? AND selesai >= ?
+		AND (produk_id IS NULL OR produk_id = ?) AND (cabang_id IS NULL OR cabang_id = ?)`, today, today, productID, branchID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var best int64
+	for rows.Next() {
+		var kind string
+		var value int64
+		if err := rows.Scan(&kind, &value); err != nil {
+			return 0, err
+		}
+		best = max(best, promo.LineDiscount(kind, value, price, quantity))
+	}
+	return best, rows.Err()
+}
+
+// addItems menyimpan baris dengan harga jual dan harga beli master saat ini serta diskon promo yang berlaku
+// (harga dan diskon tetap seperti saat dicatat/ditahan), lalu mengisi subtotal, diskon, dan total.
 func addItems(tx *sql.Tx, id int64, lines []Line) (int64, error) {
-	var subtotal int64
+	var branchID int64
+	if err := tx.QueryRow(`SELECT cabang_id FROM transaksi WHERE id = ?`, id).Scan(&branchID); err != nil {
+		return 0, err
+	}
+	today := promo.Today()
+	var subtotal, discount int64
 	for _, l := range lines {
 		var price, cost int64
 		err := tx.QueryRow(`SELECT harga_jual, harga_beli FROM produk WHERE id = ? AND aktif = 1`, l.ProductID).Scan(&price, &cost)
@@ -389,14 +419,20 @@ func addItems(tx *sql.Tx, id int64, lines []Line) (int64, error) {
 		if price > maxAmount/l.Quantity || subtotal > maxAmount-price*l.Quantity {
 			return 0, ValidationError("total transaksi terlalu besar")
 		}
-		if _, err := tx.Exec(`INSERT INTO transaksi_item (transaksi_id, produk_id, jumlah, harga_jual, harga_beli)
-			VALUES (?, ?, ?, ?, ?)`, id, l.ProductID, l.Quantity, price, cost); err != nil {
+		off, err := lineDiscount(tx, branchID, l.ProductID, price, l.Quantity, today)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := tx.Exec(`INSERT INTO transaksi_item (transaksi_id, produk_id, jumlah, harga_jual, harga_beli, diskon)
+			VALUES (?, ?, ?, ?, ?, ?)`, id, l.ProductID, l.Quantity, price, cost, off); err != nil {
 			return 0, err
 		}
 		subtotal += price * l.Quantity
+		discount += off
 	}
-	_, err := tx.Exec(`UPDATE transaksi SET subtotal = ?, total = ? WHERE id = ?`, subtotal, subtotal, id)
-	return subtotal, err
+	total := subtotal - discount
+	_, err := tx.Exec(`UPDATE transaksi SET subtotal = ?, diskon = ?, total = ? WHERE id = ?`, subtotal, discount, total, id)
+	return total, err
 }
 
 // finish mencocokkan pembayaran dengan total, menyimpannya, dan mengurangi stok cabang transaksi.
