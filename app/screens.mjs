@@ -50,9 +50,20 @@ export const SCREENS = [
 
 export const byId = (id) => SCREENS.find((s) => s.id === id);
 
+// Layar Masuk bersifat publik: harus bisa dibuka tanpa peran.
 export function canAccess(role, id) {
   const s = byId(id);
-  return Boolean(s && role && s.roles.includes(role));
+  if (!s) return false;
+  if (id === "login") return true;
+  return Boolean(role && s.roles.includes(role));
+}
+
+// Menentukan layar yang tampil untuk peran dan hash tertentu.
+// Id tak dikenal atau belum masuk -> layar Masuk.
+export function resolveScreen(role, rawId) {
+  let id = byId(rawId) ? rawId : "login";
+  if (!role && id !== "login") id = "login";
+  return { id, allowed: canAccess(role, id) };
 }
 
 // Apakah elemen mockup disembunyikan untuk peran ini?
@@ -60,7 +71,7 @@ export function canAccess(role, id) {
 // Hanya menyembunyikan UI; hak akses sebenarnya wajib ditegakkan di server saat backend terhubung.
 export function isHidden(role, { only, go } = {}) {
   if (only && !(role && only.split(" ").includes(role))) return true;
-  if (go && go !== "login" && !canAccess(role, go)) return true;
+  if (go && !canAccess(role, go)) return true;
   return false;
 }
 

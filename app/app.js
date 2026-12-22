@@ -1,4 +1,4 @@
-import { APP_NAME, ROLES, HOME, SCREENS, byId, canAccess, isHidden, navFor } from "./screens.mjs";
+import { APP_NAME, ROLES, HOME, SCREENS, byId, isHidden, navFor, resolveScreen } from "./screens.mjs";
 
 const ROLE_KEY = "pos-modern-role";
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -38,10 +38,7 @@ function renderNav(role, active) {
 
 function render() {
   const role = getRole();
-  let id = byId(currentId()) ? currentId() : "login";
-  if (!role && id !== "login") id = "login";
-
-  const allowed = canAccess(role, id);
+  const { id, allowed } = resolveScreen(role, currentId());
   $("#denied").classList.toggle("hidden", allowed);
   $$("section[data-screen]").forEach((el) => el.classList.toggle("hidden", !allowed || el.dataset.screen !== id));
 

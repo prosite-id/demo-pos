@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { APP_NAME, HOME, ROLES, SCREENS, byId, canAccess, isHidden, navFor } from "../app/screens.mjs";
+import { APP_NAME, HOME, ROLES, SCREENS, byId, canAccess, isHidden, navFor, resolveScreen } from "../app/screens.mjs";
 
 const html = readFileSync(new URL("../app/index.html", import.meta.url), "utf8");
 const sections = Object.fromEntries(
@@ -85,6 +85,26 @@ test("layar yang dapat dibuka kasir tidak punya input harga atau tombol hapus tr
     assert.doesNotMatch(markup, /<input[^>]*name="harga/i, `${s.id}: input harga`);
     assert.doesNotMatch(markup, /<button[^>]*>\s*(hapus|delete)/i, `${s.id}: tombol hapus`);
   }
+});
+
+test("layar Masuk publik: bisa dibuka tanpa peran dan tidak tampil 'tidak berwenang'", () => {
+  assert.equal(canAccess(null, "login"), true);
+  assert.deepEqual(resolveScreen(null, "login"), { id: "login", allowed: true });
+  // Belum masuk atau hash tak dikenal -> diarahkan ke Masuk, bukan ditolak.
+  assert.deepEqual(resolveScreen(null, ""), { id: "login", allowed: true });
+  assert.deepEqual(resolveScreen(null, "penjualan"), { id: "login", allowed: true });
+  assert.deepEqual(resolveScreen(null, "tidak-ada"), { id: "login", allowed: true });
+});
+
+test("resolveScreen: peran yang sudah masuk hanya mendapat layar yang berwenang", () => {
+  assert.deepEqual(resolveScreen("kasir", "penjualan"), { id: "penjualan", allowed: true });
+  assert.deepEqual(resolveScreen("kasir", "laporan"), { id: "laporan", allowed: false });
+  assert.deepEqual(resolveScreen("owner", "buka-shift"), { id: "buka-shift", allowed: false });
+  for (const role of Object.keys(ROLES)) assert.equal(resolveScreen(role, HOME[role]).allowed, true, role);
+});
+
+test("layar Masuk punya tombol pilih peran untuk semua peran", () => {
+  for (const role of Object.keys(ROLES)) assert.match(sections.login, new RegExp(`data-login-role="${role}"`));
 });
 
 test("isHidden: data-only dan data-go digabung dan tidak saling menimpa", () => {
