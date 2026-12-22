@@ -494,14 +494,18 @@
 
 <!-- 17 DASHBOARD -->
 <section data-screen="dashboard" class="screen hidden">
-  <header><p class="screen-tag">Layar 17 · Owner</p><h2>Dashboard Semua Cabang</h2><p>Ringkasan hari ini; dapat dibuka dari tablet atau HP.</p></header>
-  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
-    <div class="kpi"><p>Omzet hari ini</p><p>Rp 4,8 jt</p></div><div class="kpi"><p>Transaksi</p><p>86</p></div>
-    <div class="kpi"><p>Laba kotor</p><p>Rp 1,1 jt</p></div><div class="kpi"><p>Stok di bawah minimum</p><p class="!text-red-600">7</p></div>
-  </div>
+  <header><p class="screen-tag">Layar 17 · Owner</p><h2>Dashboard Semua Cabang</h2><p>Ringkasan hari ini dari transaksi selesai; dapat dibuka dari tablet atau HP. Batas hari mengikuti waktu UTC server (07.00 WIB).</p></header>
+  <div class="flex flex-wrap items-center gap-2 mb-3"><button id="dash-refresh" type="button" class="btn !py-1.5 text-xs">Muat ulang</button><p id="dash-period" class="text-xs text-slate-500"></p></div>
+  <p id="dash-msg" class="text-sm font-semibold mb-2 hidden" role="status"></p>
+  <div id="dash-cards" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4"></div>
   <div class="card overflow-x-auto mb-4"><table class="tbl">
     <thead><tr><th>Cabang</th><th>Omzet</th><th>Transaksi</th><th>Status</th></tr></thead>
-    <tbody><tr><td>Toko Utama</td><td>Rp 4.800.000</td><td>86</td><td><span class="badge b-ok">Buka</span></td></tr><tr><td>Cabang Baru</td><td>—</td><td>—</td><td><span class="badge">Belum buka</span></td></tr></tbody>
+    <tbody id="dash-branches"></tbody>
+  </table></div>
+  <h3 class="font-extrabold text-sm mb-2">Stok paling kritis</h3>
+  <div class="card overflow-x-auto mb-4"><table class="tbl">
+    <thead><tr><th>Cabang</th><th>Barang</th><th>Stok</th></tr></thead>
+    <tbody id="dash-alerts"></tbody>
   </table></div>
   <div class="flex flex-wrap gap-2"><button data-go="laporan" class="btn btn-primary">Laporan</button><button data-go="master-produk" class="btn">Master Produk</button><button data-go="stok" class="btn">Stok</button></div>
 </section>
