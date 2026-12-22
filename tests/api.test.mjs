@@ -200,6 +200,57 @@ test("endpoint cabang dan mesin kasir memakai metode dan path yang sesuai kontra
   assert.equal(calls[4].body, undefined);
 });
 
+test("endpoint produk dan stok minimum memakai metode, path, dan query sesuai kontrak server", async () => {
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(/activate$/.test(url) ? 204 : 200, { items: [], total: 0 })));
+  await api.login("ryan", "rahasia123");
+  await api.listProducts();
+  await api.listProducts({ q: "kopi susu&x=1", includeInactive: true, limit: 50, offset: 100 });
+  await api.listProducts({ q: "", includeInactive: false, offset: 0 });
+  await api.createProduct({ sku: "KOP-001", name: "Kopi", purchase_price: 6000, selling_price: 8500 });
+  await api.updateProduct(7, { selling_price: 9000 });
+  await api.setProductActive(7, false);
+  await api.setProductActive(7, true);
+  await api.listStock(2, { q: "KOP-001", limit: 200 });
+  await api.setMinimum(2, 7, 0);
+  assert.deepEqual(
+    calls.slice(1).map((c) => `${c.method} ${c.url.replace("http://x", "")}`),
+    [
+      "GET /api/products",
+      "GET /api/products?q=kopi+susu%26x%3D1&include_inactive=true&limit=50&offset=100",
+      "GET /api/products?offset=0",
+      "POST /api/products",
+      "PATCH /api/products/7",
+      "POST /api/products/7/deactivate",
+      "POST /api/products/7/activate",
+      "GET /api/branches/2/stock?q=KOP-001&limit=200",
+      "PUT /api/branches/2/stock/7/minimum",
+    ],
+  );
+  assert.deepEqual(calls[4].body, { sku: "KOP-001", name: "Kopi", purchase_price: 6000, selling_price: 8500 });
+  assert.deepEqual(calls[5].body, { selling_price: 9000 });
+  assert.deepEqual(calls[9].body, { minimum: 0 }, "minimum 0 tetap dikirim");
+  assert.equal(calls[1].headers.Authorization, "Bearer tok.sig");
+});
+
+test("galat produk dari server (409 SKU/barcode ganda, 403 bukan Owner) tampil sebagai pesan yang jelas", async () => {
+  const { api } = setup((url, init) => {
+    if (url.endsWith("/login")) return loginOk();
+    return init.method === "POST" ? reply(409, { error: "SKU sudah dipakai" }) : reply(403, { error: "peran tidak berwenang untuk aksi ini" });
+  });
+  await api.login("ryan", "rahasia123");
+  await assert.rejects(api.createProduct({ sku: "A" }), (e) => e.status === 409 && errorMessage(e) === "SKU sudah dipakai");
+  await assert.rejects(api.updateProduct(1, { name: "x" }), (e) => e.status === 403 && /tidak berwenang/.test(errorMessage(e)));
+});
+
+test("id produk dan cabang di path stok/produk di-encode", async () => {
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(200, {})));
+  await api.login("ryan", "rahasia123");
+  await api.updateProduct("1/../../auth/logout", { name: "x" });
+  await api.setMinimum("2/x", "3/y", 1);
+  assert.equal(calls[1].url, "http://x/api/products/1%2F..%2F..%2Fauth%2Flogout");
+  assert.equal(calls[2].url, "http://x/api/branches/2%2Fx/stock/3%2Fy/minimum");
+});
+
 test("kode 409 dari server (kode dipakai, cabang terakhir, shift terbuka) menampilkan pesan server", async () => {
   const { api } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(409, { error: "cabang masih punya shift yang terbuka" })));
   await api.login("ryan", "rahasia123");

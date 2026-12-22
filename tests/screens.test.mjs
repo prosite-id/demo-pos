@@ -148,6 +148,29 @@ test("Pengaturan: panel cabang & mesin kasir ada, form tidak bersarang, hanya Ow
   assert.match(app, /"register-form": saveRegister/);
 });
 
+test("Master Produk & Form Produk: hanya Owner, elemen penting ada, form tidak bersarang, terdaftar di app.js", () => {
+  assert.deepEqual(byId("master-produk").roles, ["owner"]);
+  assert.deepEqual(byId("form-produk").roles, ["owner"]);
+  for (const role of ["kasir", "kepala_toko"]) {
+    assert.equal(canAccess(role, "master-produk"), false, role);
+    assert.equal(canAccess(role, "form-produk"), false, role);
+  }
+  for (const id of ["product-search", "product-q", "product-inactive", "products-body", "products-prev", "products-next"]) {
+    assert.match(sections["master-produk"], new RegExp(`id="${id}"`), id);
+  }
+  const form = sections["form-produk"];
+  for (const id of ["product-form", "p-sku", "p-barcode", "p-nama", "p-kat", "p-satuan", "p-hb", "p-hj", "p-cabang", "p-min", "product-save", "product-form-error"]) {
+    assert.match(form, new RegExp(`id="${id}"`), id);
+  }
+  assert.equal([...form.matchAll(/<form\b/g)].length, 1);
+  // Tombol simpan benar-benar mengirim formulir (bukan sekadar pindah layar seperti mockup lama); Batal kembali ke daftar.
+  assert.doesNotMatch(form, /<button[^>]*data-go="master-produk"[^>]*id="product-save"|<button[^>]*id="product-save"[^>]*data-go/);
+  assert.match(form, /data-go="master-produk" type="button"/);
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(app, /"product-search": searchProducts/);
+  assert.match(app, /"product-form": saveProduct/);
+});
+
 test("isHidden: data-only dan data-go digabung dan tidak saling menimpa", () => {
   assert.equal(isHidden("kasir", { only: "kepala_toko" }), true);
   assert.equal(isHidden("kepala_toko", { only: "kepala_toko" }), false);

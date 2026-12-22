@@ -380,29 +380,43 @@
 <!-- 18 MASTER PRODUK -->
 <section data-screen="master-produk" class="screen hidden">
   <header><p class="screen-tag">Layar 18 · Owner</p><h2>Master Produk</h2><p>Hanya Owner yang mengatur produk dan harga.</p></header>
-  <div class="flex flex-col sm:flex-row gap-2 mb-3"><input class="inp" placeholder="Cari nama / barcode…" aria-label="Cari produk" /><button data-go="form-produk" class="btn btn-primary shrink-0">Tambah Produk</button><button data-go="promo" class="btn shrink-0">Promo</button></div>
-  <div class="card overflow-x-auto"><table class="tbl">
-    <thead><tr><th>Barcode</th><th>Nama</th><th>Kategori</th><th>Harga beli</th><th>Harga jual</th><th>Min.</th><th></th></tr></thead>
-    <tbody>
-      <tr><td>8991001</td><td>Kopi Susu 250ml</td><td>Minuman</td><td>Rp 6.000</td><td>Rp 8.500</td><td>20</td><td><button data-go="form-produk" class="btn !py-1 !px-2 text-xs">Ubah</button></td></tr>
-      <tr><td>8991004</td><td>Beras 5kg</td><td>Sembako</td><td>Rp 62.000</td><td>Rp 68.000</td><td>10</td><td><button data-go="form-produk" class="btn !py-1 !px-2 text-xs">Ubah</button></td></tr>
-    </tbody>
+  <div class="flex flex-col sm:flex-row gap-2 mb-3">
+    <form id="product-search" class="flex flex-1 gap-2" role="search" novalidate>
+      <input id="product-q" name="q" class="inp" placeholder="Cari nama / SKU / barcode…" aria-label="Cari produk" autocomplete="off" />
+      <button id="product-search-btn" type="submit" class="btn shrink-0">Cari</button>
+    </form>
+    <button data-go="form-produk" class="btn btn-primary shrink-0">Tambah Produk</button><button data-go="promo" class="btn shrink-0">Promo</button>
+  </div>
+  <label class="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-3"><input id="product-inactive" type="checkbox" /> Tampilkan produk nonaktif</label>
+  <p id="products-msg" class="text-sm font-semibold mb-3 hidden" role="status"></p>
+  <div class="card overflow-x-auto"><table class="tbl" id="products-table">
+    <thead><tr><th>Barcode</th><th>SKU</th><th>Nama</th><th>Kategori</th><th>Harga beli</th><th>Harga jual</th><th>Status</th><th>Aksi</th></tr></thead>
+    <tbody id="products-body"></tbody>
   </table></div>
+  <div class="flex items-center justify-between gap-2 mt-3">
+    <p id="products-range" class="text-xs text-slate-500"></p>
+    <div class="flex gap-2"><button id="products-prev" type="button" class="btn !py-1.5 text-xs">Sebelumnya</button><button id="products-next" type="button" class="btn !py-1.5 text-xs">Berikutnya</button></div>
+  </div>
 </section>
 
 <!-- 19 FORM PRODUK -->
 <section data-screen="form-produk" class="screen hidden max-w-2xl">
-  <header><p class="screen-tag">Layar 19 · Owner</p><h2>Form Produk & Harga</h2><p>Harga beli otomatis diperbarui dari penerimaan barang.</p></header>
-  <form class="card space-y-4">
+  <header><p class="screen-tag">Layar 19 · Owner</p><h2 id="product-form-title">Form Produk & Harga</h2><p>Harga beli otomatis diperbarui dari penerimaan barang.</p></header>
+  <form id="product-form" class="card space-y-4" novalidate>
     <div class="grid sm:grid-cols-2 gap-3">
-      <div><label class="lbl" for="p-nama">Nama produk</label><input id="p-nama" name="nama" class="inp" value="Beras 5kg" /></div>
-      <div><label class="lbl" for="p-barcode">Barcode</label><input id="p-barcode" name="barcode" class="inp" value="8991004" /></div>
-      <div><label class="lbl" for="p-kat">Kategori</label><select id="p-kat" name="kategori" class="inp"><option>Sembako</option><option>Minuman</option></select></div>
-      <div><label class="lbl" for="p-min">Stok minimum</label><input id="p-min" name="stok_minimum" class="inp" inputmode="numeric" value="10" /></div>
-      <div><label class="lbl" for="p-hb">Harga beli (Rp)</label><input id="p-hb" name="harga_beli" class="inp" inputmode="numeric" value="62.000" /></div>
-      <div><label class="lbl" for="p-hj">Harga jual (Rp)</label><input id="p-hj" name="harga_jual" class="inp" inputmode="numeric" value="68.000" /></div>
+      <div><label class="lbl" for="p-sku">SKU</label><input id="p-sku" name="sku" class="inp" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="50" placeholder="mis. KOP-001" /></div>
+      <div><label class="lbl" for="p-barcode">Barcode (opsional)</label><input id="p-barcode" name="barcode" class="inp" autocomplete="off" spellcheck="false" maxlength="50" /></div>
+      <div class="sm:col-span-2"><label class="lbl" for="p-nama">Nama produk</label><input id="p-nama" name="nama" class="inp" autocomplete="off" maxlength="200" /></div>
+      <div><label class="lbl" for="p-kat">Kategori</label><input id="p-kat" name="kategori" class="inp" list="p-kat-list" autocomplete="off" maxlength="50" /><datalist id="p-kat-list"></datalist></div>
+      <div><label class="lbl" for="p-satuan">Satuan</label><input id="p-satuan" name="satuan" class="inp" autocomplete="off" maxlength="20" value="pcs" /></div>
+      <div><label class="lbl" for="p-hb">Harga beli (Rp)</label><input id="p-hb" name="harga_beli" class="inp" inputmode="numeric" autocomplete="off" /></div>
+      <div><label class="lbl" for="p-hj">Harga jual (Rp)</label><input id="p-hj" name="harga_jual" class="inp" inputmode="numeric" autocomplete="off" /></div>
+      <div><label class="lbl" for="p-cabang">Stok minimum untuk cabang</label><select id="p-cabang" name="cabang" class="inp"><option value="">— Tidak diatur —</option></select></div>
+      <div><label class="lbl" for="p-min">Stok minimum</label><input id="p-min" name="stok_minimum" class="inp" inputmode="numeric" autocomplete="off" /></div>
     </div>
-    <div class="flex gap-2"><button data-go="master-produk" type="button" class="btn">Batal</button><button data-go="master-produk" class="btn btn-primary flex-1">Simpan Produk</button></div>
+    <p class="text-xs text-slate-500">Stok minimum berlaku per cabang: pilih cabangnya lebih dulu. Peringatan muncul di layar Stok bila jumlah stok di bawah batas ini.</p>
+    <p id="product-form-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+    <div class="flex gap-2"><button data-go="master-produk" type="button" class="btn">Batal</button><button id="product-save" type="submit" class="btn btn-primary flex-1">Simpan Produk</button></div>
   </form>
 </section>
 
