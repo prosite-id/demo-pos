@@ -8,6 +8,7 @@ import (
 	"app/db"
 	"app/internal/auth"
 	"app/internal/branch"
+	"app/internal/product"
 )
 
 func TestNewServerPunyaTimeout(t *testing.T) {
@@ -42,10 +43,12 @@ func TestMuxRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := newMux(svc, branch.NewService(branch.NewStore(conn)))
+	mux := newMux(svc, branch.NewService(branch.NewStore(conn)), product.NewService(product.NewStore(conn)))
 	for path, want := range map[string]int{
 		"/healthz": http.StatusOK, "/api/auth/me": http.StatusUnauthorized, "/api/users": http.StatusUnauthorized,
 		"/api/branches": http.StatusUnauthorized, "/api/registers/1": http.StatusUnauthorized,
+		"/api/products": http.StatusUnauthorized, "/api/products/barcode/123": http.StatusUnauthorized,
+		"/api/branches/1/stock": http.StatusUnauthorized,
 	} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))

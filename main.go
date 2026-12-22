@@ -9,6 +9,7 @@ import (
 	"app/db"
 	"app/internal/auth"
 	"app/internal/branch"
+	"app/internal/product"
 )
 
 func healthHandler(w http.ResponseWriter, _ *http.Request) {
@@ -37,12 +38,13 @@ func newServer(addr string, h http.Handler) *http.Server {
 }
 
 // newMux merakit rute API; dipisah dari main agar bisa dites.
-func newMux(svc *auth.Service, branches *branch.Service) *http.ServeMux {
+func newMux(svc *auth.Service, branches *branch.Service, products *product.Service) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthHandler)
 	authH := auth.NewHandler(svc)
 	authH.Register(mux)
 	branch.NewHandler(branches, authH).Register(mux)
+	product.NewHandler(products, authH).Register(mux)
 	return mux
 }
 
@@ -70,5 +72,6 @@ func main() {
 	addr := ":" + env("PORT", "8080")
 	log.Printf("POS Modern API di %s", addr)
 	branches := branch.NewService(branch.NewStore(conn))
-	log.Fatal(newServer(addr, newMux(svc, branches)).ListenAndServe())
+	products := product.NewService(product.NewStore(conn))
+	log.Fatal(newServer(addr, newMux(svc, branches, products)).ListenAndServe())
 }
