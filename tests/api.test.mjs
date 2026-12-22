@@ -239,6 +239,7 @@ test("endpoint stok: daftar (low/offset), barang masuk, dan opname memakai metod
   await api.listStock(3, { limit: 1, low: false });
   await api.createReceipt({ reference: "SJ-1", items: [{ product_id: 7, quantity: 2, unit_cost: 6000 }] });
   await api.createOpname({ items: [{ product_id: 7, physical_quantity: 0 }] });
+  await api.createTransfer({ to_branch_id: 2, items: [{ product_id: 7, quantity: 4 }] });
   assert.deepEqual(
     calls.slice(1).map((c) => `${c.method} ${c.url.replace("http://x", "")}`),
     [
@@ -246,8 +247,10 @@ test("endpoint stok: daftar (low/offset), barang masuk, dan opname memakai metod
       "GET /api/branches/3/stock?limit=1",
       "POST /api/stock/receipts",
       "POST /api/stock/opnames",
+      "POST /api/stock/transfers",
     ],
   );
+  assert.deepEqual(calls[5].body, { to_branch_id: 2, items: [{ product_id: 7, quantity: 4 }] });
   assert.deepEqual(calls[3].body, { reference: "SJ-1", items: [{ product_id: 7, quantity: 2, unit_cost: 6000 }] });
   assert.deepEqual(calls[4].body, { items: [{ product_id: 7, physical_quantity: 0 }] }, "jumlah fisik 0 tetap dikirim");
   assert.equal(calls[3].headers.Authorization, "Bearer tok.sig");
