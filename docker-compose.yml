@@ -1,0 +1,22 @@
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    # Hanya loopback: akses publik lewat reverse proxy HTTPS (lihat docs/deployment.md).
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      AUTH_SECRET: ${AUTH_SECRET:?isi AUTH_SECRET di .env (minimal 32 karakter acak)}
+      AUTH_CLIENT_IP_HEADER: ${AUTH_CLIENT_IP_HEADER:-}
+      AUTH_OWNER_USERNAME: ${AUTH_OWNER_USERNAME:-}
+      AUTH_OWNER_PASSWORD: ${AUTH_OWNER_PASSWORD:-}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_KEEP: ${BACKUP_KEEP:-14}
+    volumes:
+      - pos-data:/data
+      - pos-backup:/backup
+    stop_grace_period: 30s
+
+volumes:
+  pos-data:
+  pos-backup:

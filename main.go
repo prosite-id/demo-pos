@@ -1,9 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
 	"time"
 
 	"app/db"
@@ -29,6 +35,24 @@ func env(nama, bawaan string) string {
 		return v
 	}
 	return bawaan
+}
+
+// konfigBackup membaca BACKUP_DIR (kosong = backup mati), BACKUP_INTERVAL_HOURS (bawaan 24)
+// dan BACKUP_KEEP (bawaan 14). Nilai yang salah ditolak agar backup tidak mati diam-diam.
+func konfigBackup(getenv func(string) string) (dir string, interval time.Duration, simpan int, err error) {
+	dir = getenv("BACKUP_DIR")
+	jam, simpan := 24, 14
+	if v := getenv("BACKUP_INTERVAL_HOURS"); v != "" {
+		if jam, err = strconv.Atoi(v); err != nil || jam < 1 {
+			return "", 0, 0, fmt.Errorf("BACKUP_INTERVAL_HOURS harus bilangan bulat >= 1, dapat %q", v)
+		}
+	}
+	if v := getenv("BACKUP_KEEP"); v != "" {
+		if simpan, err = strconv.Atoi(v); err != nil || simpan < 1 {
+			return "", 0, 0, fmt.Errorf("BACKUP_KEEP harus bilangan bulat >= 1, dapat %q", v)
+		}
+	}
+	return dir, time.Duration(jam) * time.Hour, simpan, nil
 }
 
 // newServer membangun http.Server dengan timeout dan batas header agar tahan slowloris.
@@ -63,24 +87,49 @@ func newMux(svc *auth.Service, branches *branch.Service, products *product.Servi
 }
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
+	backupDir, backupInterval, backupKeep, err := konfigBackup(os.Getenv)
+	if err != nil {
+		return err
+	}
 	conn, err := db.Open(env("DB_PATH", "pos.db"))
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer conn.Close()
 	if err := db.Migrate(conn); err != nil {
-		log.Fatal(err)
+		return err
 	}
+	// SIGTERM dikirim `docker stop`/systemd; menutup dengan rapi menjaga WAL SQLite tetap utuh.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	svc, err := auth.NewService(auth.NewStore(conn), os.Getenv("AUTH_SECRET"))
 	if err != nil {
-		log.Fatalf("konfigurasi auth: %v", err)
+		return fmt.Errorf("konfigurasi auth: %w", err)
 	}
 	svc.SetClientIPHeader(os.Getenv("AUTH_CLIENT_IP_HEADER"))
 	if name, pass := os.Getenv("AUTH_OWNER_USERNAME"), os.Getenv("AUTH_OWNER_PASSWORD"); name != "" {
 		if err := svc.EnsureOwner(name, pass); err != nil {
-			log.Fatalf("buat akun owner awal: %v", err)
+			return fmt.Errorf("buat akun owner awal: %w", err)
 		}
+	}
+
+	if backupDir != "" {
+		backupSelesai := make(chan struct{})
+		go func() {
+			defer close(backupSelesai)
+			db.JalankanBackup(ctx, conn, backupDir, backupInterval, backupKeep, log.Printf)
+		}()
+		// Dijalankan sebelum conn.Close (defer berlaku LIFO) agar backup yang sedang jalan tidak terputus.
+		defer func() { stop(); <-backupSelesai }()
+	} else {
+		log.Print("BACKUP_DIR kosong: backup otomatis nonaktif")
 	}
 
 	addr := ":" + env("PORT", "8080")
@@ -94,5 +143,21 @@ func main() {
 	promos := promo.NewService(promo.NewStore(conn))
 	reports := report.NewService(report.NewStore(conn))
 	audits := audit.NewService(audit.NewStore(conn))
-	log.Fatal(newServer(addr, newMux(svc, branches, products, shifts, sales, stocks, purchases, promos, reports, audits)).ListenAndServe())
+	srv := newServer(addr, newMux(svc, branches, products, shifts, sales, stocks, purchases, promos, reports, audits))
+
+	galat := make(chan error, 1)
+	go func() { galat <- srv.ListenAndServe() }()
+	select {
+	case err := <-galat:
+		return err
+	case <-ctx.Done():
+	}
+	log.Print("sinyal berhenti diterima, menutup server")
+	// Beri permintaan yang sedang berjalan (mis. transaksi) waktu selesai sebelum basis data ditutup.
+	tutup, batal := context.WithTimeout(context.Background(), 20*time.Second)
+	defer batal()
+	if err := srv.Shutdown(tutup); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }

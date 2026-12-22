@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"app/db"
 	"app/internal/audit"
@@ -25,6 +26,27 @@ func TestNewServerPunyaTimeout(t *testing.T) {
 	}
 	if s.MaxHeaderBytes <= 0 {
 		t.Fatal("batas ukuran header harus diatur")
+	}
+}
+
+func TestKonfigBackup(t *testing.T) {
+	ambil := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+	dir, interval, simpan, err := konfigBackup(ambil(nil))
+	if err != nil || dir != "" || interval != 24*time.Hour || simpan != 14 {
+		t.Fatalf("bawaan salah: %q %v %d %v", dir, interval, simpan, err)
+	}
+	dir, interval, simpan, err = konfigBackup(ambil(map[string]string{"BACKUP_DIR": "/backup", "BACKUP_INTERVAL_HOURS": "6", "BACKUP_KEEP": "30"}))
+	if err != nil || dir != "/backup" || interval != 6*time.Hour || simpan != 30 {
+		t.Fatalf("nilai env salah: %q %v %d %v", dir, interval, simpan, err)
+	}
+	for _, m := range []map[string]string{
+		{"BACKUP_INTERVAL_HOURS": "0"}, {"BACKUP_INTERVAL_HOURS": "abc"},
+		{"BACKUP_KEEP": "0"}, {"BACKUP_KEEP": "-1"}, {"BACKUP_KEEP": "x"},
+	} {
+		if _, _, _, err := konfigBackup(ambil(m)); err == nil {
+			t.Errorf("seharusnya ditolak: %v", m)
+		}
 	}
 }
 
