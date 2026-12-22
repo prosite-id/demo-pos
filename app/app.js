@@ -1,6 +1,9 @@
 import { APP_NAME, ROLES, HOME, SCREENS, byId, isHidden, navFor, resolveScreen } from "./screens.mjs";
 import { createApi, errorMessage } from "./api.mjs";
 import {
+  branchPatch, newBranchPayload, newRegisterPayload, registerPatch, validateBranch, validateRegister,
+} from "./branches.mjs";
+import {
   credentialsPayload, editPayload, needsBranch, needsPin, newUserPayload,
   validateCredentials, validateEdit, validateNewUser,
 } from "./users.mjs";
@@ -84,7 +87,10 @@ function render() {
   document.title = `${s.title} · ${APP_NAME}`;
   renderNav(role, id);
   if (id === "login") showText($("#login-error"), notice, "text-red-600");
-  if (id === "pengaturan" && allowed) openUsers();
+  if (id === "pengaturan" && allowed) {
+    openUsers();
+    openBranches();
+  }
   window.scrollTo(0, 0);
 }
 
@@ -335,6 +341,291 @@ async function userAction(btn) {
   }
 }
 
+// ---- Kelola Cabang & Mesin Kasir (layar Pengaturan) ----
+
+let branches = [];
+let registers = [];
+let editingBranch = null; // cabang yang diubah; null = tambah baru
+let regBranch = null; // cabang yang mesin kasirnya sedang dibuka
+let editingRegister = null;
+const branchesMsg = (text, cls) => showText($("#branches-msg"), text, cls);
+const registersMsg = (text, cls) => showText($("#registers-msg"), text, cls);
+const branchForm = () => $("#branch-form");
+const registerForm = () => $("#register-form");
+
+function tableRow(body, build) {
+  const tr = document.createElement("tr");
+  build((text) => {
+    const td = document.createElement("td");
+    td.textContent = text;
+    tr.append(td);
+    return td;
+  });
+  body.append(tr);
+}
+
+function emptyRow(body, cols, text) {
+  const td = document.createElement("td");
+  td.colSpan = cols;
+  td.textContent = text;
+  const tr = document.createElement("tr");
+  tr.append(td);
+  body.append(tr);
+}
+
+function statusBadge(active) {
+  const b = document.createElement("span");
+  b.className = `badge ${active ? "b-ok" : "b-bad"}`;
+  b.textContent = active ? "Aktif" : "Nonaktif";
+  return b;
+}
+
+function rowAction(dataKey, label, action, id, extra = "") {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = `btn !py-1 !px-2 text-xs ${extra}`.trim();
+  b.dataset[dataKey] = action;
+  b.dataset.rowId = String(id);
+  b.textContent = label;
+  return b;
+}
+
+function closeBranchForm() {
+  editingBranch = null;
+  branchForm().classList.add("hidden");
+}
+
+function closeRegisterForm() {
+  editingRegister = null;
+  registerForm().classList.add("hidden");
+}
+
+function closeRegisters() {
+  regBranch = null;
+  registers = [];
+  closeRegisterForm();
+  $("#registers-section").classList.add("hidden");
+}
+
+function renderBranches() {
+  const body = $("#branches-body");
+  body.replaceChildren();
+  for (const b of branches) {
+    tableRow(body, (cell) => {
+      cell(b.code);
+      cell(b.name);
+      cell(b.address || "—");
+      cell("").append(statusBadge(b.active));
+      const actions = cell("");
+      actions.className = "space-x-1";
+      actions.append(
+        rowAction("branchAction", "Ubah", "edit", b.id),
+        rowAction("branchAction", "Mesin kasir", "registers", b.id),
+        b.active
+          ? rowAction("branchAction", "Nonaktifkan", "deactivate", b.id, "btn-danger")
+          : rowAction("branchAction", "Aktifkan", "activate", b.id),
+      );
+    });
+  }
+  if (!branches.length) emptyRow(body, 5, "Belum ada cabang.");
+}
+
+function renderRegisters() {
+  const body = $("#registers-body");
+  body.replaceChildren();
+  for (const r of registers) {
+    tableRow(body, (cell) => {
+      cell(r.code);
+      cell(r.name);
+      cell("").append(statusBadge(r.active));
+      const actions = cell("");
+      actions.className = "space-x-1";
+      actions.append(
+        rowAction("registerAction", "Ubah", "edit", r.id),
+        r.active
+          ? rowAction("registerAction", "Nonaktifkan", "deactivate", r.id, "btn-danger")
+          : rowAction("registerAction", "Aktifkan", "activate", r.id),
+      );
+    });
+  }
+  if (!registers.length) emptyRow(body, 4, "Belum ada mesin kasir di cabang ini.");
+}
+
+async function loadBranches() {
+  const token = api.session()?.token;
+  try {
+    const list = await api.listBranches();
+    if (api.session()?.token !== token || currentId() !== "pengaturan") return;
+    branches = list;
+    renderBranches();
+  } catch (ex) {
+    if (ex.status !== 401) branchesMsg(errorMessage(ex), "text-red-600");
+  }
+}
+
+function openBranches() {
+  closeBranchForm();
+  closeRegisters();
+  branchesMsg("");
+  branches = [];
+  renderBranches();
+  loadBranches();
+}
+
+async function loadRegisters() {
+  const target = regBranch;
+  const token = api.session()?.token;
+  try {
+    const list = await api.listRegisters(target.id);
+    if (api.session()?.token !== token || currentId() !== "pengaturan" || regBranch?.id !== target.id) return;
+    registers = list;
+    renderRegisters();
+  } catch (ex) {
+    if (ex.status !== 401 && regBranch?.id === target.id) registersMsg(errorMessage(ex), "text-red-600");
+  }
+}
+
+function openBranchForm(branch) {
+  closeBranchForm();
+  editingBranch = branch;
+  const f = branchForm();
+  f.reset();
+  showText($("#branch-form-error"), "");
+  $("#branch-form-title").textContent = branch ? `Ubah cabang: ${branch.code}` : "Tambah cabang";
+  f.code.value = branch?.code ?? "";
+  f.code.disabled = Boolean(branch); // kode tidak bisa diganti
+  f.name.value = branch?.name ?? "";
+  f.address.value = branch?.address ?? "";
+  f.classList.remove("hidden");
+  (branch ? f.name : f.code).focus();
+}
+
+function openRegisters(branch) {
+  closeRegisters();
+  regBranch = branch;
+  registersMsg("");
+  $("#registers-title").textContent = `Mesin kasir: ${branch.name} (${branch.code})`;
+  $("#registers-section").classList.remove("hidden");
+  renderRegisters();
+  loadRegisters();
+}
+
+function openRegisterForm(register) {
+  closeRegisterForm();
+  editingRegister = register;
+  const f = registerForm();
+  f.reset();
+  showText($("#register-form-error"), "");
+  $("#register-form-title").textContent = register ? `Ubah mesin kasir: ${register.code}` : "Tambah mesin kasir";
+  f.code.value = register?.code ?? "";
+  f.code.disabled = Boolean(register);
+  f.name.value = register?.name ?? "";
+  f.classList.remove("hidden");
+  (register ? f.name : f.code).focus();
+}
+
+async function saveBranch(e) {
+  e.preventDefault();
+  const f = e.target;
+  const err = $("#branch-form-error");
+  const v = { code: f.code.value, name: f.name.value, address: f.address.value };
+  const errors = validateBranch(v, !editingBranch);
+  if (errors.length) return showText(err, errors.join(" "), "text-red-600");
+  let patch = null;
+  if (editingBranch) {
+    patch = branchPatch(editingBranch, v);
+    if (!Object.keys(patch).length) return showText(err, "Tidak ada perubahan.", "text-red-600");
+  }
+  const btn = $("#branch-save");
+  btn.disabled = true;
+  try {
+    const b = editingBranch ? await api.updateBranch(editingBranch.id, patch) : await api.createBranch(newBranchPayload(v));
+    const message = editingBranch ? `Cabang ${b.code} diperbarui.` : `Cabang ${b.code} dibuat.`;
+    closeBranchForm();
+    branchesMsg(message, "text-green-700");
+    if (regBranch?.id === b.id) {
+      regBranch = b;
+      $("#registers-title").textContent = `Mesin kasir: ${b.name} (${b.code})`;
+    }
+    await loadBranches();
+  } catch (ex) {
+    if (ex.status !== 401) showText(err, errorMessage(ex), "text-red-600");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function saveRegister(e) {
+  e.preventDefault();
+  const f = e.target;
+  const err = $("#register-form-error");
+  const v = { code: f.code.value, name: f.name.value };
+  const errors = validateRegister(v, !editingRegister);
+  if (errors.length) return showText(err, errors.join(" "), "text-red-600");
+  let patch = null;
+  if (editingRegister) {
+    patch = registerPatch(editingRegister, v);
+    if (!Object.keys(patch).length) return showText(err, "Tidak ada perubahan.", "text-red-600");
+  }
+  const btn = $("#register-save");
+  btn.disabled = true;
+  try {
+    const branchId = regBranch.id;
+    const r = editingRegister ? await api.updateRegister(editingRegister.id, patch) : await api.createRegister(branchId, newRegisterPayload(v));
+    const message = editingRegister ? `Mesin kasir ${r.code} diperbarui.` : `Mesin kasir ${r.code} dibuat.`;
+    closeRegisterForm();
+    registersMsg(message, "text-green-700");
+    await loadRegisters();
+  } catch (ex) {
+    if (ex.status !== 401) showText(err, errorMessage(ex), "text-red-600");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function branchAction(btn) {
+  const branch = branches.find((b) => String(b.id) === btn.dataset.rowId);
+  if (!branch) return;
+  const action = btn.dataset.branchAction;
+  if (action === "edit") return openBranchForm(branch);
+  if (action === "registers") return openRegisters(branch);
+  branchesMsg("");
+  try {
+    if (action === "deactivate") {
+      if (!confirm(`Nonaktifkan cabang ${branch.name}? Cabang dan mesin kasirnya tidak dapat dipakai sampai diaktifkan lagi.`)) return;
+      await api.setBranchActive(branch.id, false);
+      branchesMsg(`Cabang ${branch.code} dinonaktifkan.`, "text-green-700");
+    } else if (action === "activate") {
+      await api.setBranchActive(branch.id, true);
+      branchesMsg(`Cabang ${branch.code} diaktifkan.`, "text-green-700");
+    }
+    await loadBranches();
+  } catch (ex) {
+    if (ex.status !== 401) branchesMsg(errorMessage(ex), "text-red-600");
+  }
+}
+
+async function registerAction(btn) {
+  const register = registers.find((r) => String(r.id) === btn.dataset.rowId);
+  if (!register) return;
+  const action = btn.dataset.registerAction;
+  if (action === "edit") return openRegisterForm(register);
+  registersMsg("");
+  try {
+    if (action === "deactivate") {
+      if (!confirm(`Nonaktifkan mesin kasir ${register.name}?`)) return;
+      await api.setRegisterActive(register.id, false);
+      registersMsg(`Mesin kasir ${register.code} dinonaktifkan.`, "text-green-700");
+    } else if (action === "activate") {
+      await api.setRegisterActive(register.id, true);
+      registersMsg(`Mesin kasir ${register.code} diaktifkan.`, "text-green-700");
+    }
+    await loadRegisters();
+  } catch (ex) {
+    if (ex.status !== 401) registersMsg(errorMessage(ex), "text-red-600");
+  }
+}
+
 document.addEventListener("click", (e) => {
   const goEl = e.target.closest("[data-go]");
   if (goEl) {
@@ -357,6 +648,15 @@ document.addEventListener("click", (e) => {
   }
   if (e.target.closest("#user-add")) return openUserForm(null);
   if (e.target.closest("#user-cancel") || e.target.closest("#cred-cancel")) return closeForms();
+  const branchBtn = e.target.closest("[data-branch-action]");
+  if (branchBtn) return branchAction(branchBtn);
+  const registerBtn = e.target.closest("[data-register-action]");
+  if (registerBtn) return registerAction(registerBtn);
+  if (e.target.closest("#branch-add")) return openBranchForm(null);
+  if (e.target.closest("#branch-cancel")) return closeBranchForm();
+  if (e.target.closest("#register-add")) return openRegisterForm(null);
+  if (e.target.closest("#register-cancel")) return closeRegisterForm();
+  if (e.target.closest("#registers-close")) return closeRegisters();
   const width = e.target.closest("[data-receipt-width]");
   if (width) {
     $("#receipt").style.maxWidth = width.dataset.receiptWidth === "58" ? "220px" : "300px";
@@ -371,7 +671,10 @@ document.addEventListener("click", (e) => {
 });
 
 // Formulir nyata ditangani lewat id; formulir mockup lain tidak dikirim ke server.
-const REAL_FORMS = { "login-form": submitLogin, "user-form": saveUser, "cred-form": saveCredentials };
+const REAL_FORMS = {
+  "login-form": submitLogin, "user-form": saveUser, "cred-form": saveCredentials,
+  "branch-form": saveBranch, "register-form": saveRegister,
+};
 document.addEventListener("submit", (e) => {
   const handler = REAL_FORMS[e.target.id];
   if (handler) handler(e);

@@ -132,6 +132,22 @@ test("Pengaturan: kelola pengguna & peran hanya Owner, form tidak bersarang, sem
   }
 });
 
+test("Pengaturan: panel cabang & mesin kasir ada, form tidak bersarang, hanya Owner yang membukanya", () => {
+  const p = sections.pengaturan;
+  for (const id of [
+    "branches-body", "branch-form", "branch-add", "branch-code", "branch-name", "branch-address",
+    "registers-section", "registers-body", "register-form", "register-add", "register-code", "register-name",
+  ]) {
+    assert.match(p, new RegExp(`id="${id}"`), id);
+  }
+  assert.equal(canAccess("kepala_toko", "pengaturan"), false);
+  assert.equal(canAccess("kasir", "pengaturan"), false);
+  // Form cabang dan mesin kasir didaftarkan sebagai formulir nyata di app.js.
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(app, /"branch-form": saveBranch/);
+  assert.match(app, /"register-form": saveRegister/);
+});
+
 test("isHidden: data-only dan data-go digabung dan tidak saling menimpa", () => {
   assert.equal(isHidden("kasir", { only: "kepala_toko" }), true);
   assert.equal(isHidden("kepala_toko", { only: "kepala_toko" }), false);

@@ -447,7 +447,7 @@
 
 <!-- 22 PENGATURAN -->
 <section data-screen="pengaturan" class="screen hidden max-w-4xl">
-  <header><p class="screen-tag">Layar 22 · Owner</p><h2>Pengaturan</h2><p>Profil toko, printer struk, dan pengguna per peran.</p></header>
+  <header><p class="screen-tag">Layar 22 · Owner</p><h2>Pengaturan</h2><p>Profil toko, printer struk, pengguna per peran, serta cabang dan mesin kasir.</p></header>
   <div class="space-y-4">
     <form class="card space-y-3">
       <h3 class="font-extrabold">Toko & struk</h3>
@@ -493,6 +493,55 @@
         <p id="cred-form-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
         <div class="flex gap-2"><button id="cred-cancel" type="button" class="btn">Batal</button><button id="cred-save" type="submit" class="btn btn-primary flex-1">Simpan Kredensial</button></div>
       </form>
+    </div>
+
+    <div id="branches-panel" class="card space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="font-extrabold">Cabang & mesin kasir</h3>
+        <button id="branch-add" type="button" class="btn btn-primary !py-1.5 text-xs">Tambah Cabang</button>
+      </div>
+      <p class="text-xs text-slate-500">Setiap cabang punya satu atau lebih mesin kasir. Cabang atau mesin yang dinonaktifkan tidak dapat dipakai; riwayat transaksinya tetap tersimpan.</p>
+      <p id="branches-msg" class="text-sm font-semibold hidden" role="status"></p>
+      <div class="overflow-x-auto"><table class="tbl" id="branches-table">
+        <thead><tr><th>Kode</th><th>Nama</th><th>Alamat</th><th>Status</th><th>Aksi</th></tr></thead>
+        <tbody id="branches-body"></tbody>
+      </table></div>
+
+      <form id="branch-form" class="hidden border-t border-slate-200 pt-3 space-y-3" novalidate>
+        <h4 id="branch-form-title" class="font-extrabold text-sm">Tambah cabang</h4>
+        <div class="grid sm:grid-cols-2 gap-3">
+          <div><label class="lbl" for="branch-code">Kode cabang</label><input id="branch-code" name="code" class="inp" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="mis. CBG-02" /></div>
+          <div><label class="lbl" for="branch-name">Nama cabang</label><input id="branch-name" name="name" class="inp" autocomplete="off" maxlength="200" /></div>
+          <div class="sm:col-span-2"><label class="lbl" for="branch-address">Alamat</label><input id="branch-address" name="address" class="inp" autocomplete="off" maxlength="500" /></div>
+        </div>
+        <p id="branch-form-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+        <div class="flex gap-2"><button id="branch-cancel" type="button" class="btn">Batal</button><button id="branch-save" type="submit" class="btn btn-primary flex-1">Simpan Cabang</button></div>
+      </form>
+
+      <div id="registers-section" class="hidden border-t border-slate-200 pt-3 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <h4 id="registers-title" class="font-extrabold text-sm">Mesin kasir</h4>
+          <div class="flex gap-2">
+            <button id="register-add" type="button" class="btn btn-primary !py-1.5 text-xs">Tambah Mesin Kasir</button>
+            <button id="registers-close" type="button" class="btn !py-1.5 text-xs">Tutup</button>
+          </div>
+        </div>
+        <p id="registers-msg" class="text-sm font-semibold hidden" role="status"></p>
+        <div class="overflow-x-auto"><table class="tbl" id="registers-table">
+          <thead><tr><th>Kode</th><th>Nama</th><th>Status</th><th>Aksi</th></tr></thead>
+          <tbody id="registers-body"></tbody>
+        </table></div>
+
+        <form id="register-form" class="hidden space-y-3" novalidate>
+          <h4 id="register-form-title" class="font-extrabold text-sm">Tambah mesin kasir</h4>
+          <div class="grid sm:grid-cols-2 gap-3">
+            <div><label class="lbl" for="register-code">Kode mesin</label><input id="register-code" name="code" class="inp" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="mis. KASIR-1" /></div>
+            <div><label class="lbl" for="register-name">Nama mesin</label><input id="register-name" name="name" class="inp" autocomplete="off" maxlength="200" /></div>
+          </div>
+          <p id="register-form-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+          <div class="flex gap-2"><button id="register-cancel" type="button" class="btn">Batal</button><button id="register-save" type="submit" class="btn btn-primary flex-1">Simpan Mesin Kasir</button></div>
+        </form>
+      </div>
     </div>
   </div>
 </section>
