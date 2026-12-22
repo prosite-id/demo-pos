@@ -33,6 +33,10 @@ import {
   validatePurchase, validatePurchaseReceipt, validateSupplier,
 } from "./purchase.mjs";
 import {
+  PROMO_PAGE_SIZE, matchPromoProduct, newPromoPayload, promoPatch, promoPeriodLabel, promoQuery, promoStatus,
+  promoValueLabel, validatePromo,
+} from "./promo.mjs";
+import {
   credentialsPayload, editPayload, needsBranch, needsPin, newUserPayload,
   validateCredentials, validateEdit, validateNewUser,
 } from "./users.mjs";
@@ -141,6 +145,7 @@ function render() {
     if (id === "supplier") openSuppliers();
     if (id === "master-produk") openProducts();
     if (id === "form-produk") openProductForm(editingProduct);
+    if (id === "promo") openPromos();
     if (id === "buka-shift") openShiftScreen();
     if (id === "tutup-shift") closeShiftScreen();
   }
@@ -2704,6 +2709,213 @@ document.addEventListener("input", (e) => {
   }
 });
 
+// ---- Promo & Diskon (layar 20) ----
+
+let promoItems = [];
+let promoTotal = 0;
+let promoOffset = 0;
+let promoSeq = 0;
+let promoSaving = false;
+let editingPromo = null; // promo yang diubah; null = promo baru
+let promoBranches = new Map(); // id cabang -> nama
+const promoProductNames = new Map(); // id produk -> nama (diambil saat daftar dimuat)
+const promoMsg = (text, cls) => showText($("#promo-msg"), text, cls);
+const promoFormError = (text) => showText($("#promo-form-error"), text, "text-red-600");
+
+const promoScope = (p) => {
+  const branch = p.branch_id ? (promoBranches.get(p.branch_id) ?? `Cabang #${p.branch_id}`) : "Semua cabang";
+  const product = p.product_id ? (promoProductNames.get(p.product_id) ?? `Produk #${p.product_id}`) : "Semua produk";
+  return `${branch} · ${product}`;
+};
+
+function renderPromos() {
+  const body = $("#promo-body");
+  body.replaceChildren();
+  for (const p of promoItems) {
+    tableRow(body, (cell) => {
+      const status = promoStatus(p);
+      cell(p.name);
+      cell(promoValueLabel(p));
+      cell(promoScope(p));
+      cell(promoPeriodLabel(p));
+      cell("").append(el("span", `badge ${status.cls}`.trim(), status.label));
+      const actions = cell("");
+      actions.className = "space-x-1";
+      actions.append(
+        rowAction("promoAction", "Ubah", "edit", p.id),
+        p.active
+          ? rowAction("promoAction", "Nonaktifkan", "deactivate", p.id, "btn-danger")
+          : rowAction("promoAction", "Aktifkan", "activate", p.id),
+      );
+    });
+  }
+  if (!promoItems.length) emptyRow(body, 6, "Belum ada promo.");
+  $("#promo-range").textContent = rangeText(promoOffset, promoItems.length, promoTotal, "promo");
+  $("#promo-prev").disabled = promoOffset === 0;
+  $("#promo-next").disabled = promoOffset + promoItems.length >= promoTotal;
+}
+
+// Nama produk untuk kolom Cakupan; yang gagal diambil tetap tampil sebagai "Produk #id".
+async function loadPromoProductNames(items, seq) {
+  const token = api.session()?.token;
+  const missing = [...new Set(items.map((p) => p.product_id).filter((id) => id && !promoProductNames.has(id)))];
+  if (!missing.length) return;
+  await Promise.all(
+    missing.map(async (id) => {
+      try {
+        promoProductNames.set(id, (await api.getProduct(id)).name);
+      } catch {
+        // tanpa nama: kolom Cakupan memakai nomor produk
+      }
+    }),
+  );
+  if (seq === promoSeq && api.session()?.token === token && currentId() === "promo") renderPromos();
+}
+
+async function loadPromoBranches() {
+  const token = api.session()?.token;
+  try {
+    const list = await api.listBranches();
+    if (api.session()?.token !== token || currentId() !== "promo") return;
+    promoBranches = new Map(list.map((b) => [b.id, `${b.name} (${b.code})`]));
+    const select = $("#promo-cabang");
+    select.replaceChildren(
+      new Option("Semua cabang", ""),
+      ...list.filter((b) => b.active).map((b) => new Option(`${b.name} (${b.code})`, String(b.id))),
+    );
+    select.value = editingPromo?.branch_id ? String(editingPromo.branch_id) : "";
+    renderPromos();
+  } catch (ex) {
+    if (ex.status !== 401) promoMsg(`Daftar cabang gagal dimuat. ${stockError(ex)}`, "text-red-600");
+  }
+}
+
+async function loadPromos() {
+  const seq = ++promoSeq;
+  const token = api.session()?.token;
+  try {
+    const r = await api.listPromos(promoQuery({ offset: promoOffset }));
+    if (seq !== promoSeq || api.session()?.token !== token || currentId() !== "promo") return;
+    const last = lastPageStart(r.total, PROMO_PAGE_SIZE);
+    if (!r.items.length && last < promoOffset) {
+      promoOffset = last; // halaman yang diminta sudah kosong: mundur ke halaman terakhir yang ada
+      return loadPromos();
+    }
+    promoItems = r.items;
+    promoTotal = r.total;
+    renderPromos();
+    loadPromoProductNames(r.items, seq);
+  } catch (ex) {
+    if (seq === promoSeq && ex.status !== 401) promoMsg(stockError(ex), "text-red-600");
+  }
+}
+
+function closePromoForm() {
+  editingPromo = null;
+  $("#promo-form").classList.add("hidden");
+}
+
+function openPromoForm(promo) {
+  const f = $("#promo-form");
+  editingPromo = promo;
+  f.reset();
+  promoFormError("");
+  $("#promo-form-title").textContent = promo ? `Ubah promo: ${promo.name}` : "Promo baru";
+  f.name.value = promo?.name ?? "";
+  f.type.value = promo?.type ?? "persen";
+  f.value.value = promo ? String(promo.value) : "";
+  f.start.value = promo?.start_date ?? "";
+  f.end.value = promo?.end_date ?? "";
+  // Cakupan hanya bisa ditentukan saat membuat promo.
+  f.branch.disabled = f.product.disabled = Boolean(promo);
+  f.branch.value = promo?.branch_id ? String(promo.branch_id) : "";
+  f.product.value = promo?.product_id ? (promoProductNames.get(promo.product_id) ?? `#${promo.product_id}`) : "";
+  f.classList.remove("hidden");
+  f.name.focus();
+}
+
+function openPromos() {
+  promoItems = [];
+  promoTotal = promoOffset = 0;
+  closePromoForm();
+  promoMsg("");
+  renderPromos();
+  $("#promo-next").disabled = true; // belum dimuat
+  loadPromoBranches();
+  loadPromos();
+}
+
+function pagePromos(step) {
+  promoOffset = Math.max(0, promoOffset + step * PROMO_PAGE_SIZE);
+  promoMsg("");
+  loadPromos();
+}
+
+async function savePromo(e) {
+  e.preventDefault();
+  if (promoSaving) return;
+  const f = e.target;
+  const v = { name: f.name.value, type: f.type.value, value: f.value.value, start: f.start.value, end: f.end.value };
+  const errors = validatePromo(v);
+  if (errors.length) return promoFormError(errors.join(" "));
+  const target = editingPromo;
+  const patch = target ? promoPatch(target, v) : null;
+  if (target && !Object.keys(patch).length) return promoFormError("Tidak ada perubahan untuk disimpan.");
+  const productText = target ? "" : f.product.value.trim();
+  promoFormError("");
+  const btn = $("#promo-save");
+  promoSaving = true;
+  btn.disabled = true;
+  try {
+    let payload = null;
+    if (!target) {
+      let productId = 0;
+      if (productText) {
+        const hit = matchPromoProduct((await api.listProducts({ q: productText, limit: 10 })).items, productText);
+        if (!hit) return promoFormError("Produk dengan SKU atau barcode itu tidak ditemukan. Kosongkan untuk semua produk.");
+        productId = hit.id;
+        promoProductNames.set(hit.id, hit.name);
+      }
+      payload = newPromoPayload(v, { productId, branchId: Number(f.branch.value) || 0 });
+    }
+    if (target) await api.updatePromo(target.id, patch);
+    else await api.createPromo(payload);
+    if (currentId() !== "promo") return;
+    closePromoForm();
+    promoMsg(`Promo ${v.name.trim()} ${target ? "diperbarui" : "ditambahkan"}.`, "text-green-700");
+    if (!target) promoOffset = 0; // promo baru tampil di halaman pertama (terbaru dulu)
+    loadPromos();
+  } catch (ex) {
+    if (ex.status === 401 || currentId() !== "promo") return;
+    // Galat jaringan: promo bisa saja sudah tersimpan, jadi jangan diulang sebelum daftar diperiksa.
+    const hint = ex instanceof ApiError || target ? "" : " Promo mungkin sudah tersimpan; periksa daftar sebelum mengulang.";
+    promoFormError(stockError(ex) + hint);
+  } finally {
+    promoSaving = false;
+    btn.disabled = false;
+  }
+}
+
+async function promoAction(btn) {
+  const promo = promoItems.find((p) => p.id === Number(btn.dataset.rowId));
+  if (!promo) return;
+  const action = btn.dataset.promoAction;
+  if (action === "edit") return openPromoForm(promo);
+  promoMsg("");
+  if (action === "deactivate" && !confirm(`Nonaktifkan ${promo.name}? Diskonnya berhenti berlaku di penjualan baru (${promoPeriodLabel(promo)}).`)) return;
+  btn.disabled = true;
+  try {
+    await api.setPromoActive(promo.id, action === "activate");
+    if (currentId() !== "promo") return;
+    promoMsg(`${promo.name} ${action === "activate" ? "diaktifkan" : "dinonaktifkan"}.`, "text-green-700");
+    loadPromos();
+  } catch (ex) {
+    if (ex.status !== 401) promoMsg(stockError(ex), "text-red-600");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 document.addEventListener("click", (e) => {
   const goEl = e.target.closest("[data-go]");
   if (goEl) {
@@ -2747,6 +2959,12 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#supplier-next")) return pageSuppliers(1);
   const supplierBtn = e.target.closest("[data-supplier-action]");
   if (supplierBtn) return supplierAction(supplierBtn);
+  if (e.target.closest("#promo-add")) return openPromoForm(null);
+  if (e.target.closest("#promo-cancel")) return closePromoForm();
+  if (e.target.closest("#promo-prev")) return pagePromos(-1);
+  if (e.target.closest("#promo-next")) return pagePromos(1);
+  const promoBtn = e.target.closest("[data-promo-action]");
+  if (promoBtn) return promoAction(promoBtn);
   if (e.target.closest("#po-prev")) return pagePurchases(-1);
   if (e.target.closest("#po-next")) return pagePurchases(1);
   if (e.target.closest("#po-detail-close")) return $("#po-detail").classList.add("hidden");
@@ -2824,6 +3042,7 @@ const REAL_FORMS = {
   "opname-search": searchOpname, "opname-form": submitOpname,
   "transfer-search": searchTransferItems, "transfer-form": submitTransfer,
   "supplier-search": searchSuppliers, "supplier-form": saveSupplier, "po-search": searchPoProducts,
+  "promo-form": savePromo,
 };
 document.addEventListener("submit", (e) => {
   const handler = REAL_FORMS[e.target.id];
