@@ -31,6 +31,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	stock := func(f http.HandlerFunc) http.Handler { return h.auth.Require(auth.PermStockView, f) }
 	mux.Handle("GET /api/products", read(h.listProducts))
 	mux.Handle("POST /api/products", manage(h.createProduct))
+	mux.Handle("POST /api/products/import", manage(h.importProducts))
 	mux.Handle("GET /api/products/barcode/{code}", read(h.getByBarcode))
 	mux.Handle("GET /api/products/{id}", read(h.getProduct))
 	mux.Handle("PATCH /api/products/{id}", manage(h.updateProduct))
@@ -89,6 +90,74 @@ func (h *Handler) createProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, viewFor(r, p))
+}
+
+// importProducts menerima unggahan multipart (field "file": .xlsx atau .csv) berisi produk, harga, dan stok awal.
+// Query: branch_id (wajib bila lembar memuat kolom stok) dan dry_run=true (hanya periksa, tidak menyimpan).
+// Karena memuat harga dan menambah master produk, hanya pemegang product.manage dan price.manage (Owner).
+// Ada baris salah: 422 dan tidak ada yang disimpan.
+func (h *Handler) importProducts(w http.ResponseWriter, r *http.Request) {
+	if !requirePerm(w, r, auth.PermPriceManage) {
+		return
+	}
+	var opt ImportOptions
+	q := r.URL.Query()
+	opt.DryRun = q.Get("dry_run") == "true"
+	if v := q.Get("branch_id"); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			writeError(w, http.StatusBadRequest, "branch_id tidak valid")
+			return
+		}
+		opt.BranchID = n
+	}
+	u, _ := auth.UserFrom(r.Context())
+	opt.UserID = u.ID
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxImportBytes+1<<16)
+	data, ok := readUpload(w, r)
+	if !ok {
+		return
+	}
+	res, err := h.svc.Import(data, opt)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	if len(res.Errors) > 0 {
+		writeJSON(w, http.StatusUnprocessableEntity, res)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// readUpload membaca isi part "file" dari permintaan multipart, maksimal maxImportBytes.
+func readUpload(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	mr, err := r.MultipartReader()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "kirim berkas sebagai multipart/form-data dengan field file")
+		return nil, false
+	}
+	for {
+		part, err := mr.NextPart()
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "field file tidak ditemukan")
+			return nil, false
+		}
+		if part.FormName() != "file" {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(part, maxImportBytes+1))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "gagal membaca unggahan")
+			return nil, false
+		}
+		if len(data) > maxImportBytes {
+			writeError(w, http.StatusRequestEntityTooLarge, "berkas maksimal 5 MiB")
+			return nil, false
+		}
+		return data, true
+	}
 }
 
 func (h *Handler) getProduct(w http.ResponseWriter, r *http.Request) {
