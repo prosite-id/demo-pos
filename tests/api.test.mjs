@@ -358,3 +358,46 @@ test("penjualan: pesan server untuk 409/422/400 ditampilkan; id dan barcode di p
   status = 500;
   await assert.rejects(api.productByBarcode("8991001"), (e) => e.status === 500);
 });
+
+test("riwayat: daftar memakai filter status/limit/offset; id rincian di path di-encode", async () => {
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(200, { items: [], total: 0 })));
+  await api.login("ryan", "rahasia123");
+  await api.listSales({ status: "void", limit: 20, offset: 40 });
+  await api.listSales({ status: "", limit: 20, offset: 0 });
+  await api.getSale("5/../x");
+  assert.equal(calls[1].url, "http://x/api/sales?status=void&limit=20&offset=40");
+  assert.equal(calls[1].method, "GET");
+  assert.equal(calls[2].url, "http://x/api/sales?limit=20&offset=0");
+  assert.equal(calls[3].url, "http://x/api/sales/5%2F..%2Fx");
+});
+
+test("void/refund: persetujuan lalu proses; jalur sesuai aksi dan token dikirim di badan", async () => {
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(200, { approval_token: "ap.tok" })));
+  await api.login("ryan", "rahasia123");
+  const approval = { supervisor: "budi", pin: "123456", action: "void", transaksi_id: 9 };
+  await api.requestApproval(approval);
+  await api.reverseSale(9, "void", { approval_token: "ap.tok", reason: "Salah input" });
+  await api.reverseSale(9, "refund", { approval_token: "ap.tok", reason: "Rusak" });
+  assert.equal(calls[1].url, "http://x/api/auth/supervisor-approval");
+  assert.deepEqual(calls[1].body, approval);
+  assert.equal(calls[2].url, "http://x/api/sales/9/void");
+  assert.deepEqual(calls[2].body, { approval_token: "ap.tok", reason: "Salah input" });
+  assert.equal(calls[3].url, "http://x/api/sales/9/refund");
+  assert.equal(calls[3].headers.Authorization, "Bearer tok.sig");
+});
+
+test("void/refund: PIN supervisor salah (401) tidak mengakhiri sesi kasir", async () => {
+  const { api, storage, unauthorized } = setup((url) =>
+    url.endsWith("/login") ? loginOk() : reply(401, { error: "nama pengguna atau kata sandi salah" }));
+  await api.login("ryan", "rahasia123");
+  await assert.rejects(api.requestApproval({ supervisor: "budi", pin: "000000", action: "void", transaksi_id: 9 }), (e) => {
+    assert.equal(e.status, 422);
+    assert.equal(errorMessage(e), "nama pengguna atau kata sandi salah");
+    return true;
+  });
+  assert.ok(storage.getItem(SESSION_KEY));
+  assert.deepEqual(unauthorized, []);
+  // Endpoint lain tetap memperlakukan 401 sebagai sesi berakhir.
+  await assert.rejects(api.reverseSale(9, "void", { approval_token: "x", reason: "y" }), (e) => e.status === 401);
+  assert.equal(storage.getItem(SESSION_KEY), null);
+});
