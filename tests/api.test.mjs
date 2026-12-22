@@ -321,3 +321,40 @@ test("shift: 409 dari server (transaksi ditahan, mesin dipakai) menampilkan pesa
   });
   assert.equal(calls[1].url, "http://x/api/shifts/7%2F..%2F..%2Fauth%2Flogout/close");
 });
+
+test("penjualan: buat, tahan, daftar ditahan, dan bayar memakai endpoint dan field server (tanpa harga)", async () => {
+  const sale = { id: 9, number: "INV-1", total: 8500 };
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(200, sale)));
+  await api.login("ryan", "rahasia123");
+  const items = [{ product_id: 1, quantity: 2 }];
+  const payments = [{ method: "qris", amount: 17000, reference: "R1" }];
+  await api.createSale(items, payments);
+  await api.holdSale(items);
+  await api.listHeldSales();
+  await api.paySale(9, payments);
+  assert.equal(calls[1].url, "http://x/api/sales");
+  assert.equal(calls[1].method, "POST");
+  assert.deepEqual(calls[1].body, { items, payments });
+  assert.equal(calls[2].url, "http://x/api/sales/hold");
+  assert.deepEqual(calls[2].body, { items });
+  assert.equal(calls[3].url, "http://x/api/sales/held");
+  assert.equal(calls[3].method, "GET");
+  assert.equal(calls[4].url, "http://x/api/sales/9/pay");
+  assert.deepEqual(calls[4].body, { payments });
+  assert.equal(calls[4].headers.Authorization, "Bearer tok.sig");
+});
+
+test("penjualan: pesan server untuk 409/422/400 ditampilkan; id dan barcode di path di-encode", async () => {
+  let status = 409;
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(status, { error: "pesan server" })));
+  await api.login("ryan", "rahasia123");
+  for (status of [409, 422, 400]) {
+    await assert.rejects(api.paySale("9/../x", []), (e) => e.status === status && errorMessage(e) === "pesan server");
+  }
+  assert.equal(calls[1].url, "http://x/api/sales/9%2F..%2Fx/pay");
+  status = 404;
+  assert.equal(await api.productByBarcode("A/B 1"), null);
+  assert.equal(calls.at(-1).url, "http://x/api/products/barcode/A%2FB%201");
+  status = 500;
+  await assert.rejects(api.productByBarcode("8991001"), (e) => e.status === 500);
+});
