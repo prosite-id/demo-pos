@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { APP_NAME, HOME, ROLES, SCREENS, byId, canAccess, isHidden, navFor, resolveScreen } from "../app/screens.mjs";
 
@@ -103,8 +105,31 @@ test("resolveScreen: peran yang sudah masuk hanya mendapat layar yang berwenang"
   for (const role of Object.keys(ROLES)) assert.equal(resolveScreen(role, HOME[role]).allowed, true, role);
 });
 
-test("layar Masuk punya tombol pilih peran untuk semua peran", () => {
-  for (const role of Object.keys(ROLES)) assert.match(sections.login, new RegExp(`data-login-role="${role}"`));
+test("layar Masuk memakai nama pengguna + kata sandi, bukan pilihan peran bebas", () => {
+  assert.match(sections.login, /<form id="login-form"/);
+  assert.match(sections.login, /<input id="login-user" name="username"/);
+  assert.match(sections.login, /<input id="login-pass" name="password"[^>]*type="password"/);
+  assert.match(sections.login, /autocomplete="current-password"/);
+  assert.doesNotMatch(sections.login, /data-login-role/);
+  assert.doesNotMatch(html, /data-login-role/);
+});
+
+test("Pengaturan: kelola pengguna & peran hanya Owner, form tidak bersarang, semua peran bisa dipilih", () => {
+  assert.deepEqual(byId("pengaturan").roles, ["owner"]);
+  const p = sections.pengaturan;
+  for (const id of ["users-body", "user-form", "cred-form", "user-add"]) assert.match(p, new RegExp(`id="${id}"`), id);
+  for (const role of Object.keys(ROLES)) assert.match(p, new RegExp(`<option value="${role}">`), role);
+  // Tidak ada <form> di dalam <form>.
+  let depth = 0;
+  for (const m of p.matchAll(/<(\/?)form\b/g)) {
+    depth += m[1] ? -1 : 1;
+    assert.ok(depth <= 1, "form bersarang");
+  }
+  assert.equal(depth, 0);
+  // Kata sandi dan PIN tidak boleh tampil sebagai teks biasa.
+  for (const id of ["user-password", "user-pin", "cred-password", "cred-pin"]) {
+    assert.match(p, new RegExp(`id="${id}"[^>]*type="password"`), id);
+  }
 });
 
 test("isHidden: data-only dan data-go digabung dan tidak saling menimpa", () => {
@@ -135,8 +160,20 @@ test("Tutup Shift dan tombol Keluar menghapus sesi (data-logout), bukan sekadar 
   assert.match(sections["tutup-shift"], /<button data-logout /);
   assert.doesNotMatch(sections["tutup-shift"], /data-go="login"/);
   assert.match(html, /<button id="logout" data-logout /);
+  // app.js memanggil logout() -> api.logout() (cabut token di server lalu hapus sesi lokal; dites di api.test.mjs).
   const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
-  assert.match(app, /\[data-logout\][\s\S]*?sessionStorage\.removeItem\(ROLE_KEY\)/);
+  assert.match(app, /\[data-logout\]"\)\) \{\s*logout\(\);/);
+  assert.match(app, /async function logout\(\) \{[\s\S]*?await api\.logout\(\)/);
+});
+
+test("app.js (modul browser, tak bisa diimpor di Node) lolos pemeriksaan sintaks", () => {
+  const r = spawnSync(process.execPath, ["--check", fileURLToPath(new URL("../app/app.js", import.meta.url))], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test("app.js tidak menyisipkan data server lewat innerHTML/insertAdjacentHTML (cegah XSS)", () => {
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.doesNotMatch(app, /innerHTML|insertAdjacentHTML|outerHTML|document\.write/);
 });
 
 test("tanpa handler inline (onclick dan sejenisnya) agar CSP ketat memungkinkan", () => {

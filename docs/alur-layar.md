@@ -1,6 +1,6 @@
 # Alur & 22 layar POS Modern (fase 1, web responsif)
 
-Mockup interaktif ada di `app/index.html` (jalankan `npm start`, buka `/`). Pilih peran di layar Masuk; menu dan tombol menyesuaikan batas wewenang. Daftar layar, peran, dan alur dimodelkan di `app/screens.mjs`.
+Antarmuka ada di `app/index.html` (jalankan `npm start`, buka `/`). Layar Masuk dan Pengaturan > Pengguna & peran sudah terhubung ke API autentikasi (`/api/auth/*`, `/api/users*`); layar lain masih mockup. Peran mengikuti akun yang masuk, dan menu serta tombol menyesuaikan batas wewenang (hak akses sebenarnya ditegakkan server). Agar `npm start` bisa menjangkau server Go, isi `API_PROXY_URL` (lihat `.env.example`). Daftar layar, peran, dan alur dimodelkan di `app/screens.mjs`; klien API di `app/api.mjs`.
 
 | No | Layar | Peran |
 |----|-------|-------|

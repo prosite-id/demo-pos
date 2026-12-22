@@ -1,0 +1,121 @@
+// Klien API autentikasi & pengguna POS Modern. Token disimpan di sessionStorage (hilang saat tab ditutup);
+// hak akses sebenarnya selalu ditegakkan server, peran di sini hanya untuk menyesuaikan tampilan.
+
+import { ROLES } from "./screens.mjs";
+
+export const SESSION_KEY = "pos-modern-session";
+
+export class ApiError extends Error {
+  constructor(status, message, retryAfter = 0) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.retryAfter = retryAfter; // detik, dari header Retry-After (HTTP 429)
+  }
+}
+
+// Pesan yang aman ditampilkan; isi dari server dipakai bila ada, karena sudah berbahasa Indonesia.
+export function errorMessage(err) {
+  if (!(err instanceof ApiError)) return "Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.";
+  if (err.status === 429) {
+    const menit = Math.max(1, Math.ceil(err.retryAfter / 60));
+    return `Terlalu banyak percobaan gagal. Coba lagi sekitar ${menit} menit lagi.`;
+  }
+  if (err.status === 401) return err.message || "Sesi tidak berlaku. Silakan masuk kembali.";
+  if (err.status === 403) return "Peran Anda tidak berwenang untuk aksi ini.";
+  if (err.status >= 500) return "Server sedang bermasalah. Coba lagi sebentar lagi.";
+  return err.message || "Permintaan ditolak server.";
+}
+
+export function createSessionStore(storage) {
+  return {
+    load() {
+      let s;
+      try {
+        s = JSON.parse(storage.getItem(SESSION_KEY));
+      } catch {
+        s = null;
+      }
+      const valid = s && typeof s.token === "string" && s.token && s.user && ROLES[s.user.role];
+      const expired = valid && s.expiresAt && Date.parse(s.expiresAt) <= Date.now();
+      if (!valid || expired) {
+        storage.removeItem(SESSION_KEY);
+        return null;
+      }
+      return s;
+    },
+    save(s) {
+      storage.setItem(SESSION_KEY, JSON.stringify({ token: s.token, expiresAt: s.expiresAt, user: s.user }));
+    },
+    clear() {
+      storage.removeItem(SESSION_KEY);
+    },
+  };
+}
+
+// fetchFn dan storage diinjeksi agar bisa dites tanpa browser.
+export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "", onUnauthorized = () => {} }) {
+  const store = createSessionStore(storage);
+
+  async function request(method, path, { body, auth = true } = {}) {
+    const headers = { Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (auth) {
+      const s = store.load();
+      if (!s) {
+        onUnauthorized();
+        throw new ApiError(401, "Sesi tidak berlaku. Silakan masuk kembali.");
+      }
+      headers.Authorization = `Bearer ${s.token}`;
+    }
+    const res = await fetchFn(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    if (res.ok) {
+      if (res.status === 204) return null;
+      return res.json();
+    }
+    let message = "";
+    try {
+      message = (await res.json()).error || "";
+    } catch {
+      // isi bukan JSON (mis. galat proxy): pakai pesan bawaan di errorMessage
+    }
+    if (res.status === 401 && auth) {
+      store.clear();
+      onUnauthorized();
+    }
+    throw new ApiError(res.status, message, Number(res.headers?.get?.("Retry-After")) || 0);
+  }
+
+  const userPath = (id, tail = "") => `/api/users/${encodeURIComponent(id)}${tail}`;
+
+  return {
+    session: () => store.load(),
+    async login(username, password) {
+      const r = await request("POST", "/api/auth/login", { body: { username, password }, auth: false });
+      store.save({ token: r.token, expiresAt: r.expires_at, user: r.user });
+      return r.user;
+    },
+    // Logout mencabut semua token di server; sesi lokal dihapus apa pun hasilnya.
+    async logout() {
+      try {
+        if (store.load()) await request("POST", "/api/auth/logout");
+      } catch {
+        // token sudah tidak sah atau server tak terjangkau: tetap keluar di sisi klien
+      } finally {
+        store.clear();
+      }
+    },
+    async me() {
+      const user = await request("GET", "/api/auth/me");
+      const s = store.load();
+      if (s) store.save({ ...s, user });
+      return user;
+    },
+    listUsers: () => request("GET", "/api/users"),
+    createUser: (u) => request("POST", "/api/users", { body: u }),
+    updateUser: (id, patch) => request("PATCH", userPath(id), { body: patch }),
+    setActive: (id, active) => request("POST", userPath(id, active ? "/activate" : "/deactivate")),
+    resetCredentials: (id, cred) => request("POST", userPath(id, "/credentials"), { body: cred }),
+    unlock: (id) => request("POST", userPath(id, "/unlock")),
+  };
+}
