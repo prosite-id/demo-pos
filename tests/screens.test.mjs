@@ -182,17 +182,29 @@ test("isHidden: data-only dan data-go digabung dan tidak saling menimpa", () => 
   assert.equal(isHidden("kasir", {}), false);
 });
 
-test("void/refund: Kasir hanya mengajukan; PIN supervisor dan tombol setujui khusus Kepala Toko", () => {
+test("void/refund: formulir nyata hanya untuk Kasir (server hanya menerima pengajuan Kasir); Kepala Toko hanya diberi penjelasan", () => {
   const p = sections.persetujuan;
-  assert.match(p, /<button data-only="kasir"[^>]*>Ajukan<\/button>/);
-  assert.match(p, /<button data-only="kepala_toko"[^>]*>Setujui/);
-  assert.match(p, /<div data-only="kepala_toko"><label[^>]*>PIN supervisor<\/label><input id="pin-spv"/);
-  // Tidak ada tombol setujui atau kolom PIN lain di luar elemen khusus Kepala Toko.
-  assert.equal([...p.matchAll(/Setujui/g)].length, 1);
-  assert.equal([...p.matchAll(/id="pin-spv"/g)].length, 1);
-  for (const role of ["kasir", "owner", null]) {
-    assert.equal(isHidden(role, { only: "kepala_toko" }), true, String(role));
+  assert.deepEqual(byId("persetujuan").roles, ["kasir", "kepala_toko"]);
+  for (const id of ["reversal-form", "alasan", "spv-user", "spv-type", "pin-spv", "reversal-error", "reversal-submit", "reversal-done"]) {
+    assert.match(p, new RegExp(`id="${id}"`), id);
   }
+  // Satu kolom PIN/kata sandi dan satu formulir; tidak ada lagi antrean persetujuan atau data mockup.
+  assert.equal([...p.matchAll(/id="pin-spv"/g)].length, 1);
+  assert.equal([...p.matchAll(/<form\b/g)].length, 1);
+  assert.doesNotMatch(p, /INV-00|Antrean persetujuan|Sari/);
+  assert.match(p, /<div data-only="kepala_toko" class="card/);
+  assert.doesNotMatch(p, /data-only="kasir"/); // visibilitas formulir diatur app.js
+  assert.equal(isHidden("kasir", { only: "kepala_toko" }), true);
+  assert.equal(isHidden("kepala_toko", { only: "kepala_toko" }), false);
+});
+
+test("Riwayat: tabel diisi dari server (tanpa baris mockup); tombol ajukan dibuat app.js hanya untuk Kasir", () => {
+  const r = sections.riwayat;
+  for (const id of ["history-body", "history-status", "history-prev", "history-next", "history-msg"]) {
+    assert.match(r, new RegExp(`id="${id}"`), id);
+  }
+  assert.doesNotMatch(r, /INV-00/);
+  assert.doesNotMatch(r, /data-go="persetujuan"/);
 });
 
 test("Buka Shift & Tutup Shift: hanya Kasir, formulir nyata tanpa angka mockup, terdaftar di app.js", () => {

@@ -14,6 +14,10 @@ import {
   activeRegisters, cashSales, closePayload, describeDifference, formatDateTime, openPayload, validateClose, validateOpen,
 } from "./shifts.mjs";
 import {
+  HISTORY_PAGE_SIZE, REASONS, approvalPayload, canRequestReversal, historyQuery, lastPageOffset, reversePayload,
+  statusClass, statusLabel, validateReversal,
+} from "./reversals.mjs";
+import {
   credentialsPayload, editPayload, needsBranch, needsPin, newUserPayload,
   validateCredentials, validateEdit, validateNewUser,
 } from "./users.mjs";
@@ -104,12 +108,15 @@ function render() {
     openBranches();
   }
   if (id !== "form-produk") editingProduct = null;
+  if (id !== "persetujuan") reversalTarget = reversalDone = null;
   resetSalesFor(me()?.id ?? null);
   if (allowed && id !== lastScreen) {
     if (id === "penjualan") openSalesScreen();
     if (id === "pembayaran") openPaymentScreen();
     if (id === "struk") renderReceipt();
     if (id === "transaksi-ditahan") openHeldScreen();
+    if (id === "riwayat") openHistoryScreen();
+    if (id === "persetujuan") openReversalScreen();
     if (id === "master-produk") openProducts();
     if (id === "form-produk") openProductForm(editingProduct);
     if (id === "buka-shift") openShiftScreen();
@@ -1036,6 +1043,9 @@ function resetSalesFor(userId) {
   lastReceipt = null;
   heldSales = [];
   heldNotice = "";
+  historySales = [];
+  historyTotal = historyOffset = 0;
+  reversalTarget = reversalDone = null;
 }
 
 function salesLoad(screenId) {
@@ -1288,7 +1298,10 @@ function renderReceipt() {
   $("#receipt").classList.toggle("hidden", !sale);
   $("#receipt-print").disabled = !sale;
   if (!sale) return;
-  $("#receipt-meta").textContent = `${sale.number} · ${formatDateTime(sale.created_at)} · Kasir: ${me()?.name ?? ""}`;
+  // Nama kasir hanya diketahui untuk transaksi milik akun yang masuk (server hanya mengirim id kasir).
+  const cashier = sale.cashier_id === me()?.id ? ` · Kasir: ${me().name}` : "";
+  const status = sale.status === "void" || sale.status === "refund" ? ` · ${statusLabel(sale.status).toUpperCase()}` : "";
+  $("#receipt-meta").textContent = `${sale.number} · ${formatDateTime(sale.created_at)}${cashier}${status}`;
   const rows = receiptLines(sale).map((r) => {
     const p = el("p", "flex justify-between gap-2" + (r.bold ? " font-bold" : "") + (r.rule ? " border-t border-dashed border-slate-300 pt-1" : ""));
     p.append(el("span", "", r.left), el("span", "", r.right));
@@ -1328,6 +1341,173 @@ async function openHeldScreen() {
     renderHeld();
   } catch (ex) {
     if (!stale() && ex.status !== 401) showText($("#held-msg"), errorMessage(ex), "text-red-600");
+  }
+}
+
+// ---- Riwayat Transaksi & Void/Refund (layar 7 dan 9) ----
+// Void/refund hanya diajukan Kasir: ia meminta token persetujuan dengan kredensial supervisor yang diketik
+// di perangkatnya, lalu memakai token itu (sekali pakai) untuk memproses. Server belum punya antrean pengajuan.
+
+let historySales = [];
+let historyTotal = 0;
+let historyOffset = 0;
+let historySeq = 0; // jawaban daftar yang lebih lama dari permintaan terakhir diabaikan
+let reversalTarget = null; // transaksi yang diajukan void/refund; null = belum dipilih
+let reversalDone = null; // transaksi hasil void/refund yang baru diproses
+let reversing = false;
+const historyMsg = (text, cls) => showText($("#history-msg"), text, cls);
+
+function renderHistory() {
+  const body = $("#history-body");
+  body.replaceChildren();
+  const role = getRole();
+  for (const s of historySales) {
+    tableRow(body, (cell) => {
+      cell(s.number);
+      cell(formatDateTime(s.created_at));
+      cell(formatRupiah(s.total));
+      cell("").append(el("span", `badge ${statusClass(s.status)}`.trim(), statusLabel(s.status)));
+      const actions = cell("");
+      actions.className = "space-x-1";
+      if (s.status !== "ditahan") actions.append(rowAction("saleAction", "Struk", "receipt", s.id));
+      if (canRequestReversal(role, s)) actions.append(rowAction("saleAction", "Ajukan void/refund", "reverse", s.id, "btn-danger"));
+    });
+  }
+  if (!historySales.length) emptyRow(body, 5, "Belum ada transaksi.");
+  $("#history-range").textContent = historySales.length
+    ? `${historyOffset + 1}–${historyOffset + historySales.length} dari ${historyTotal} transaksi`
+    : "";
+  $("#history-prev").disabled = historyOffset === 0;
+  $("#history-next").disabled = historyOffset + historySales.length >= historyTotal;
+}
+
+async function loadHistory() {
+  const seq = ++historySeq;
+  const token = api.session()?.token;
+  try {
+    const r = await api.listSales(historyQuery({ status: $("#history-status").value, offset: historyOffset }));
+    if (seq !== historySeq || api.session()?.token !== token || currentId() !== "riwayat") return;
+    const items = r.items ?? [];
+    const lastOffset = lastPageOffset(r.total);
+    if (!items.length && lastOffset < historyOffset) {
+      historyOffset = lastOffset; // halaman yang diminta sudah kosong: mundur ke halaman terakhir yang ada
+      return loadHistory();
+    }
+    historySales = items;
+    historyTotal = r.total;
+    renderHistory();
+  } catch (ex) {
+    if (seq === historySeq && ex.status !== 401) historyMsg(errorMessage(ex), "text-red-600");
+  }
+}
+
+function openHistoryScreen() {
+  historyOffset = historyTotal = 0;
+  historySales = [];
+  $("#history-status").value = "";
+  historyMsg("");
+  renderHistory();
+  $("#history-range").textContent = "";
+  $("#history-next").disabled = true; // belum dimuat
+  loadHistory();
+}
+
+function pageHistory(step) {
+  historyOffset = Math.max(0, historyOffset + step * HISTORY_PAGE_SIZE);
+  historyMsg("");
+  loadHistory();
+}
+
+async function saleAction(btn) {
+  const sale = historySales.find((s) => String(s.id) === btn.dataset.rowId);
+  if (!sale) return;
+  historyMsg("");
+  if (btn.dataset.saleAction === "reverse") {
+    reversalTarget = sale;
+    reversalDone = null;
+    return go("persetujuan");
+  }
+  // Daftar tidak memuat rincian barang dan pembayaran, jadi struk dibaca dari server.
+  const token = api.session()?.token;
+  btn.disabled = true;
+  try {
+    const full = await api.getSale(sale.id);
+    if (api.session()?.token !== token || currentId() !== "riwayat") return;
+    lastReceipt = full;
+    go("struk");
+  } catch (ex) {
+    if (ex.status !== 401) historyMsg(errorMessage(ex), "text-red-600");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// Server memakai 403 juga untuk persetujuan yang tidak sah/kedaluwarsa/terpakai; pesannya lebih informatif.
+const reversalError = (ex) => (ex instanceof ApiError && ex.status === 403 && ex.message ? ex.message : errorMessage(ex));
+
+function syncSecretType() {
+  const pin = $("#spv-type").value === "pin";
+  const input = $("#pin-spv");
+  $("#spv-secret-label").textContent = pin ? "PIN supervisor (6-8 digit)" : "Kata sandi supervisor";
+  input.inputMode = pin ? "numeric" : "text";
+  if (pin) input.maxLength = 8;
+  else input.removeAttribute("maxlength");
+  input.value = "";
+}
+
+function openReversalScreen() {
+  const form = $("#reversal-form");
+  const target = reversalTarget;
+  const isCashier = getRole() === "kasir";
+  form.reset();
+  showText($("#reversal-error"), "");
+  $("#alasan-list").replaceChildren(...REASONS.map((r) => new Option(r)));
+  $("#reversal-done").classList.add("hidden");
+  form.classList.toggle("hidden", !(target && isCashier));
+  $("#reversal-empty").classList.toggle("hidden", Boolean(target) || !isCashier);
+  syncSecretType();
+  if (!target || !isCashier) return;
+  $("#reversal-sale").textContent = `${target.number} · ${formatRupiah(target.total)}`;
+  $("#reversal-meta").textContent = `${formatDateTime(target.created_at)} · ${statusLabel(target.status)}`;
+  $("#alasan").focus();
+}
+
+async function submitReversal(e) {
+  e.preventDefault();
+  const sale = reversalTarget;
+  if (reversing || !sale) return;
+  const f = e.target;
+  const err = $("#reversal-error");
+  const v = {
+    kind: f.kind.value, reason: f.reason.value, supervisor: f.supervisor.value,
+    secretType: f.secret_type.value, secret: f.secret.value,
+  };
+  const errors = validateReversal(v);
+  if (errors.length) return showText(err, errors.join(" "), "text-red-600");
+  const token = api.session()?.token;
+  const stale = () => api.session()?.token !== token || reversalTarget !== sale;
+  const btn = $("#reversal-submit");
+  reversing = true;
+  btn.disabled = true;
+  let processing = false;
+  try {
+    const { approval_token } = await api.requestApproval(approvalPayload(v, sale.id));
+    processing = true;
+    const done = await api.reverseSale(sale.id, v.kind, reversePayload(v, approval_token));
+    if (stale()) return;
+    reversalDone = done;
+    $("#reversal-done-msg").textContent = `Transaksi ${done.number} sekarang berstatus ${statusLabel(done.status)}; stok kembali ke cabang.`;
+    $("#reversal-form").classList.add("hidden");
+    $("#reversal-done").classList.remove("hidden");
+  } catch (ex) {
+    if (ex.status === 401 || stale()) return;
+    // Galat jaringan saat memproses: void/refund bisa saja sudah tercatat, jadi kasir diminta memeriksa dulu.
+    const hint = processing && !(ex instanceof ApiError) ? " Pembatalan mungkin sudah tercatat; periksa di Riwayat sebelum mengulang." : "";
+    showText(err, reversalError(ex) + hint, "text-red-600");
+  } finally {
+    reversing = false;
+    btn.disabled = false;
+    f.secret.value = ""; // PIN/kata sandi supervisor tidak dibiarkan di layar
   }
 }
 
@@ -1399,6 +1579,15 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (e.target.closest("#pay-back")) return go(payTarget ? "transaksi-ditahan" : "penjualan");
+  const saleBtn = e.target.closest("[data-sale-action]");
+  if (saleBtn) return saleAction(saleBtn);
+  if (e.target.closest("#history-prev")) return pageHistory(-1);
+  if (e.target.closest("#history-next")) return pageHistory(1);
+  if (e.target.closest("#reversal-cancel")) return go("riwayat");
+  if (e.target.closest("#reversal-receipt")) {
+    lastReceipt = reversalDone;
+    return go("struk");
+  }
   const heldBtn = e.target.closest("[data-held-pay]");
   if (heldBtn) {
     const sale = heldSales.find((s) => String(s.id) === heldBtn.dataset.heldPay);
@@ -1411,7 +1600,7 @@ const REAL_FORMS = {
   "login-form": submitLogin, "user-form": saveUser, "cred-form": saveCredentials,
   "branch-form": saveBranch, "register-form": saveRegister, "product-search": searchProducts, "product-form": saveProduct,
   "shift-open-form": submitOpenShift, "shift-close-form": submitCloseShift,
-  "sale-search": submitSaleSearch, "pay-form": submitPayment,
+  "sale-search": submitSaleSearch, "pay-form": submitPayment, "reversal-form": submitReversal,
 };
 document.addEventListener("submit", (e) => {
   const handler = REAL_FORMS[e.target.id];
@@ -1426,6 +1615,12 @@ $("#product-inactive").addEventListener("change", () => {
 $("#p-cabang").addEventListener("change", loadMinimum);
 $("#uang-laci").addEventListener("input", previewDifference);
 $("#pay-amount").addEventListener("input", updateChange);
+$("#history-status").addEventListener("change", () => {
+  historyOffset = 0;
+  historyMsg("");
+  loadHistory();
+});
+$("#spv-type").addEventListener("change", syncSecretType);
 
 $("#screen-count").textContent = String(SCREENS.length);
 window.addEventListener("hashchange", render);

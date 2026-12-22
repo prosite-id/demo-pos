@@ -204,16 +204,17 @@
 <!-- 07 RIWAYAT -->
 <section data-screen="riwayat" class="screen hidden">
   <header><p class="screen-tag">Layar 07 · Kasir / Kepala Toko / Owner</p><h2>Riwayat Transaksi</h2><p>Cetak ulang struk. Pembatalan hanya lewat persetujuan supervisor.</p></header>
+  <p id="history-msg" class="text-sm font-semibold mb-3 hidden" role="alert"></p>
   <div class="card space-y-3">
-    <div class="flex flex-col sm:flex-row gap-2"><input class="inp" placeholder="Cari nomor invoice…" aria-label="Cari invoice" /><select class="inp sm:w-48" aria-label="Metode bayar"><option>Semua metode</option><option>Tunai</option><option>QRIS</option><option>Transfer</option></select></div>
+    <div class="flex flex-col sm:flex-row gap-2 sm:items-center">
+      <select id="history-status" class="inp sm:w-48" aria-label="Status transaksi"><option value="">Semua status</option><option value="selesai">Selesai</option><option value="ditahan">Ditahan</option><option value="void">Void</option><option value="refund">Refund</option></select>
+      <p id="history-range" class="text-xs text-slate-500 sm:ml-auto"></p>
+    </div>
     <div class="overflow-x-auto"><table class="tbl">
-      <thead><tr><th>Invoice</th><th>Jam</th><th>Metode</th><th>Total</th><th>Status</th><th></th></tr></thead>
-      <tbody>
-        <tr><td>INV-0042</td><td>10:05</td><td>Tunai</td><td>Rp 97.375</td><td><span class="badge b-ok">Selesai</span></td><td class="space-x-1"><button data-go="struk" class="btn !py-1 !px-2 text-xs">Struk</button><button data-go="persetujuan" class="btn btn-danger !py-1 !px-2 text-xs">Ajukan void/refund</button></td></tr>
-        <tr><td>INV-0041</td><td>09:48</td><td>QRIS</td><td>Rp 45.000</td><td><span class="badge b-ok">Selesai</span></td><td class="space-x-1"><button data-go="struk" class="btn !py-1 !px-2 text-xs">Struk</button><button data-go="persetujuan" class="btn btn-danger !py-1 !px-2 text-xs">Ajukan void/refund</button></td></tr>
-        <tr><td>INV-0040</td><td>09:20</td><td>Transfer</td><td>Rp 210.000</td><td><span class="badge b-warn">Menunggu approval</span></td><td><button data-go="struk" class="btn !py-1 !px-2 text-xs">Struk</button></td></tr>
-      </tbody>
+      <thead><tr><th>Invoice</th><th>Waktu</th><th>Total</th><th>Status</th><th></th></tr></thead>
+      <tbody id="history-body"></tbody>
     </table></div>
+    <div class="flex gap-2"><button id="history-prev" type="button" class="btn disabled:opacity-50">Sebelumnya</button><button id="history-next" type="button" class="btn disabled:opacity-50">Berikutnya</button></div>
   </div>
 </section>
 
@@ -248,19 +249,31 @@
 <!-- 09 VOID / REFUND -->
 <section data-screen="persetujuan" class="screen hidden max-w-2xl">
   <header><p class="screen-tag">Layar 09 · Kasir (ajukan) / Kepala Toko (setujui)</p><h2>Void / Refund</h2><p>Persetujuan memakai PIN atau akun supervisor. Kasir tidak dapat menghapus transaksi sendiri.</p></header>
-  <form class="card space-y-4">
-    <div class="text-sm"><p class="font-bold">INV-0042 · Rp 97.375 · Tunai</p><p class="text-xs text-slate-500">22 Des 2026 10:05 · Kasir: Sari</p></div>
-    <div class="grid grid-cols-2 gap-2"><label class="btn"><input type="radio" name="jenis" checked /> Void</label><label class="btn"><input type="radio" name="jenis" /> Refund</label></div>
-    <div><label class="lbl" for="alasan">Alasan</label><select id="alasan" class="inp"><option>Salah input barang</option><option>Pelanggan batal</option><option>Barang rusak</option></select></div>
-    <p data-only="kasir" class="text-xs text-slate-500">Pengajuan akan masuk ke antrean Kepala Toko. Void/refund baru diproses setelah disetujui.</p>
-    <div data-only="kepala_toko"><label class="lbl" for="pin-spv">PIN supervisor</label><input id="pin-spv" class="inp" type="password" inputmode="numeric" maxlength="6" placeholder="••••••" /></div>
-    <div class="flex gap-2"><button data-go="riwayat" type="button" class="btn">Batal</button><button data-only="kasir" data-go="riwayat" class="btn btn-primary flex-1">Ajukan</button><button data-only="kepala_toko" data-go="riwayat" class="btn btn-danger flex-1">Setujui & Proses</button></div>
+  <div data-only="kepala_toko" class="card space-y-2">
+    <p class="font-bold">Persetujuan dilakukan di layar Kasir.</p>
+    <p class="text-sm text-slate-600">Kasir mengajukan dari Riwayat Transaksi, lalu Anda memasukkan nama pengguna dan PIN Anda di perangkat kasir. Server belum menyediakan antrean pengajuan, jadi tidak ada daftar yang menunggu di sini. Hasil void/refund dapat dilihat di Riwayat Transaksi dengan menyaring status Void atau Refund.</p>
+    <button data-go="riwayat" type="button" class="btn">Buka Riwayat Transaksi</button>
+  </div>
+  <div id="reversal-empty" class="card space-y-2 hidden">
+    <p class="text-sm">Pilih transaksi selesai dari Riwayat Transaksi, lalu tekan <b>Ajukan void/refund</b>.</p>
+    <button data-go="riwayat" type="button" class="btn">Buka Riwayat Transaksi</button>
+  </div>
+  <form id="reversal-form" class="card space-y-4 hidden" novalidate>
+    <div class="text-sm"><p id="reversal-sale" class="font-bold">—</p><p id="reversal-meta" class="text-xs text-slate-500">—</p></div>
+    <div class="grid grid-cols-2 gap-2"><label class="btn"><input type="radio" name="kind" value="void" checked /> Void</label><label class="btn"><input type="radio" name="kind" value="refund" /> Refund</label></div>
+    <div><label class="lbl" for="alasan">Alasan</label><input id="alasan" name="reason" class="inp" list="alasan-list" maxlength="500" autocomplete="off" required /><datalist id="alasan-list"></datalist></div>
+    <p class="text-xs text-slate-500">Persetujuan supervisor wajib. Minta Kepala Toko memasukkan nama pengguna dan PIN (atau kata sandi) di sini; void/refund hanya untuk transaksi pada shift yang masih terbuka.</p>
+    <div class="grid sm:grid-cols-2 gap-3">
+      <div><label class="lbl" for="spv-user">Nama pengguna supervisor</label><input id="spv-user" name="supervisor" class="inp" autocomplete="off" required /></div>
+      <div><label class="lbl" for="spv-type">Verifikasi dengan</label><select id="spv-type" name="secret_type" class="inp"><option value="pin">PIN</option><option value="password">Kata sandi</option></select></div>
+    </div>
+    <div><label id="spv-secret-label" class="lbl" for="pin-spv">PIN supervisor (6-8 digit)</label><input id="pin-spv" name="secret" class="inp" type="password" inputmode="numeric" maxlength="8" autocomplete="off" required /></div>
+    <p id="reversal-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+    <div class="flex gap-2"><button id="reversal-cancel" type="button" class="btn">Batal</button><button id="reversal-submit" type="submit" class="btn btn-danger flex-1">Setujui &amp; Proses</button></div>
   </form>
-  <div data-only="kepala_toko" class="card mt-4">
-    <h3 class="font-extrabold mb-2">Antrean persetujuan</h3>
-    <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Invoice</th><th>Diajukan</th><th>Jenis</th><th>Alasan</th></tr></thead><tbody>
-      <tr><td>INV-0040</td><td>Sari · 09:25</td><td>Refund</td><td>Barang rusak</td></tr>
-    </tbody></table></div>
+  <div id="reversal-done" class="card space-y-3 hidden">
+    <p id="reversal-done-msg" class="font-bold text-green-700"></p>
+    <div class="flex gap-2"><button id="reversal-receipt" type="button" class="btn">Lihat Struk</button><button data-go="riwayat" type="button" class="btn btn-primary flex-1">Kembali ke Riwayat</button></div>
   </div>
 </section>
 

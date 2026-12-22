@@ -57,7 +57,8 @@ export function createSessionStore(storage) {
 export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "", onUnauthorized = () => {} }) {
   const store = createSessionStore(storage);
 
-  async function request(method, path, { body, auth = true } = {}) {
+  // keep401: 401 berarti kredensial pihak lain salah (bukan sesi kasir berakhir); sesi tidak dihapus dan galatnya 422.
+  async function request(method, path, { body, auth = true, keep401 = false } = {}) {
     const headers = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (auth) {
@@ -79,6 +80,7 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     } catch {
       // isi bukan JSON (mis. galat proxy): pakai pesan bawaan di errorMessage
     }
+    if (res.status === 401 && keep401) throw new ApiError(422, message);
     if (res.status === 401 && auth) {
       store.clear();
       onUnauthorized();
@@ -167,6 +169,14 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     holdSale: (items) => request("POST", "/api/sales/hold", { body: { items } }),
     listHeldSales: () => request("GET", "/api/sales/held"),
     paySale: (id, payments) => request("POST", `/api/sales/${encodeURIComponent(id)}/pay`, { body: { payments } }),
+    // Riwayat menurut peran (server yang membatasi): { items, total } tanpa rincian item/pembayaran.
+    listSales: ({ status, limit, offset } = {}) => request("GET", "/api/sales" + queryString({ status, limit, offset })),
+    getSale: (id) => request("GET", `/api/sales/${encodeURIComponent(id)}`),
+    // Kasir meminta token sekali pakai (berlaku 2 menit) setelah supervisor memasukkan PIN/kata sandinya.
+    // PIN/kata sandi supervisor yang salah dijawab 401 oleh server; itu bukan berakhirnya sesi kasir.
+    requestApproval: (body) => request("POST", "/api/auth/supervisor-approval", { body, keep401: true }),
+    reverseSale: (id, action, body) =>
+      request("POST", `/api/sales/${encodeURIComponent(id)}/${action === "refund" ? "refund" : "void"}`, { body }),
     listStock: (branchId, { q, limit } = {}) => request("GET", branchPath(branchId, "/stock") + queryString({ q, limit })),
     setMinimum: (branchId, productId, minimum) =>
       request("PUT", branchPath(branchId, `/stock/${encodeURIComponent(productId)}/minimum`), { body: { minimum } }),
