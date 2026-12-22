@@ -2,7 +2,7 @@ import { APP_NAME, ROLES, HOME, SCREENS, byId, isHidden, navFor, resolveScreen }
 import { ApiError, createApi, errorMessage } from "./api.mjs";
 import {
   MAX_ITEMS, METHODS, addToCart, cartCount, cartItems, cartTotal, cashShortcuts, changeFor, describeHeld, isBarcodeLike,
-  lineTotal, paymentPayload, receiptLines, removeFromCart, setQuantity, validatePayment,
+  lineTotal, paymentPayload, receiptLines, receiptPageCss, receiptPaperMm, removeFromCart, setQuantity, validatePayment,
 } from "./sales.mjs";
 import {
   branchPatch, newBranchPayload, newRegisterPayload, registerPatch, validateBranch, validateRegister,
@@ -1258,10 +1258,35 @@ async function submitPayment(e) {
   }
 }
 
+function setReceiptWidth(width) {
+  const mm = String(receiptPaperMm(width));
+  $("#receipt").dataset.width = mm;
+  $$("[data-receipt-width]").forEach((b) => b.classList.toggle("btn-primary", b.dataset.receiptWidth === mm));
+}
+
+// Saat mencetak dari layar Struk: ukuran kertas (@page) mengikuti pilihan lebar dan hanya struk yang tercetak.
+// Dipasang lewat beforeprint/afterprint agar Ctrl+P ikut tercakup dan cetak layar lain tidak terpengaruh.
+window.addEventListener("beforeprint", () => {
+  if (currentId() !== "struk" || !lastReceipt) return;
+  let style = $("#receipt-page-style");
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "receipt-page-style";
+    document.head.append(style);
+  }
+  style.textContent = receiptPageCss($("#receipt").dataset.width);
+  document.body.dataset.printing = "receipt";
+});
+window.addEventListener("afterprint", () => {
+  $("#receipt-page-style")?.remove();
+  delete document.body.dataset.printing;
+});
+
 function renderReceipt() {
   const sale = lastReceipt;
   $("#receipt-empty").classList.toggle("hidden", Boolean(sale));
   $("#receipt").classList.toggle("hidden", !sale);
+  $("#receipt-print").disabled = !sale;
   if (!sale) return;
   $("#receipt-meta").textContent = `${sale.number} · ${formatDateTime(sale.created_at)} · Kasir: ${me()?.name ?? ""}`;
   const rows = receiptLines(sale).map((r) => {
@@ -1343,8 +1368,7 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#products-next")) return pageProducts(1);
   const width = e.target.closest("[data-receipt-width]");
   if (width) {
-    $("#receipt").style.maxWidth = width.dataset.receiptWidth === "58" ? "220px" : "300px";
-    $$("[data-receipt-width]").forEach((b) => b.classList.toggle("btn-primary", b === width));
+    setReceiptWidth(width.dataset.receiptWidth);
     return;
   }
   const method = e.target.closest("[data-pay-method]");
