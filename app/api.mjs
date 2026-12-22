@@ -153,6 +153,20 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
       request("POST", "/api/shifts", { body: { register_id: registerId, opening_cash: openingCash } }),
     closeShift: (id, closingCash) =>
       request("POST", `/api/shifts/${encodeURIComponent(id)}/close`, { body: { closing_cash: closingCash } }),
+    // Barcode persis (hasil scan); server menjawab 404 bila tidak ada produk aktif dengan barcode itu.
+    async productByBarcode(code) {
+      try {
+        return await request("GET", `/api/products/barcode/${encodeURIComponent(code)}`);
+      } catch (ex) {
+        if (ex instanceof ApiError && ex.status === 404) return null;
+        throw ex;
+      }
+    },
+    // Harga tidak dikirim: server memakai harga jual master produk. items: [{ product_id, quantity }].
+    createSale: (items, payments) => request("POST", "/api/sales", { body: { items, payments } }),
+    holdSale: (items) => request("POST", "/api/sales/hold", { body: { items } }),
+    listHeldSales: () => request("GET", "/api/sales/held"),
+    paySale: (id, payments) => request("POST", `/api/sales/${encodeURIComponent(id)}/pay`, { body: { payments } }),
     listStock: (branchId, { q, limit } = {}) => request("GET", branchPath(branchId, "/stock") + queryString({ q, limit })),
     setMinimum: (branchId, productId, minimum) =>
       request("PUT", branchPath(branchId, `/stock/${encodeURIComponent(productId)}/minimum`), { body: { minimum } }),

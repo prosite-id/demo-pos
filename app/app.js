@@ -1,5 +1,9 @@
 import { APP_NAME, ROLES, HOME, SCREENS, byId, isHidden, navFor, resolveScreen } from "./screens.mjs";
-import { createApi, errorMessage } from "./api.mjs";
+import { ApiError, createApi, errorMessage } from "./api.mjs";
+import {
+  MAX_ITEMS, METHODS, addToCart, cartCount, cartItems, cartTotal, cashShortcuts, changeFor, describeHeld, isBarcodeLike,
+  lineTotal, paymentPayload, receiptLines, removeFromCart, setQuantity, validatePayment,
+} from "./sales.mjs";
 import {
   branchPatch, newBranchPayload, newRegisterPayload, registerPatch, validateBranch, validateRegister,
 } from "./branches.mjs";
@@ -100,7 +104,12 @@ function render() {
     openBranches();
   }
   if (id !== "form-produk") editingProduct = null;
+  resetSalesFor(me()?.id ?? null);
   if (allowed && id !== lastScreen) {
+    if (id === "penjualan") openSalesScreen();
+    if (id === "pembayaran") openPaymentScreen();
+    if (id === "struk") renderReceipt();
+    if (id === "transaksi-ditahan") openHeldScreen();
     if (id === "master-produk") openProducts();
     if (id === "form-produk") openProductForm(editingProduct);
     if (id === "buka-shift") openShiftScreen();
@@ -1002,6 +1011,301 @@ async function submitCloseShift(e) {
   }
 }
 
+// ---- Penjualan, Pembayaran, Struk & Transaksi Ditahan (layar Kasir) ----
+// Harga, total, dan kembalian akhir selalu dari server; angka di klien hanya untuk tampilan sebelum dikirim.
+
+let cart = []; // [{ product, quantity }]
+let salesOwner = null; // id pengguna pemilik keranjang/struk; berganti saat masuk dengan akun lain
+let shiftOpen = false;
+let saleProducts = [];
+let productSeq = 0; // pencarian produk yang lebih lama dari yang terakhir diabaikan
+let salesSeq = 0;
+let payTarget = null; // null = bayar keranjang; selain itu transaksi ditahan yang dilunasi
+let payMethod = "tunai";
+let paying = false;
+let lastReceipt = null;
+let heldSales = [];
+let heldNotice = "";
+const saleMsg = (text, cls) => showText($("#sale-msg"), text, cls);
+
+function resetSalesFor(userId) {
+  if (userId === salesOwner) return;
+  salesOwner = userId;
+  cart = [];
+  payTarget = null;
+  lastReceipt = null;
+  heldSales = [];
+  heldNotice = "";
+}
+
+function salesLoad(screenId) {
+  const seq = ++salesSeq;
+  const token = api.session()?.token;
+  return () => seq !== salesSeq || api.session()?.token !== token || currentId() !== screenId;
+}
+
+function el(tag, className, text) {
+  const n = document.createElement(tag);
+  if (className) n.className = className;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+
+function renderSaleProducts() {
+  const box = $("#sale-products");
+  box.replaceChildren();
+  for (const p of saleProducts) {
+    const b = el("button", "card text-left");
+    b.type = "button";
+    b.dataset.addProduct = String(p.id);
+    b.append(el("p", "font-bold text-sm", p.name), el("p", "text-xs text-slate-500", [p.barcode || p.sku, p.unit].filter(Boolean).join(" · ")));
+    b.append(el("p", "font-extrabold mt-2", formatRupiah(p.selling_price)));
+    box.append(b);
+  }
+  if (!saleProducts.length) box.append(el("p", "text-sm text-slate-500 col-span-full", "Produk tidak ditemukan."));
+}
+
+function renderCart() {
+  const list = $("#cart-lines");
+  list.replaceChildren();
+  for (const l of cart) {
+    const li = el("li", "py-2 space-y-1");
+    const top = el("div", "flex justify-between gap-2");
+    top.append(el("span", "", l.product.name), el("b", "whitespace-nowrap", formatRupiah(lineTotal(l))));
+    const ctl = el("div", "flex items-center gap-1 text-xs text-slate-500");
+    const act = (label, action, extra = "") => {
+      const b = el("button", `btn !py-0.5 !px-2 text-xs ${extra}`.trim(), label);
+      b.type = "button";
+      b.dataset.cartAction = action;
+      b.dataset.productId = String(l.product.id);
+      return b;
+    };
+    ctl.append(act("−", "dec"), el("span", "px-1 font-bold text-slate-800", String(l.quantity)), act("+", "inc"));
+    ctl.append(el("span", "", `× ${formatRupiah(l.product.selling_price)}`), act("Hapus", "remove", "btn-danger ml-auto"));
+    li.append(top, ctl);
+    list.append(li);
+  }
+  $("#cart-empty").classList.toggle("hidden", cart.length > 0);
+  $("#cart-count").textContent = `${cartCount(cart)} item`;
+  $("#cart-total").textContent = formatRupiah(cartTotal(cart));
+  $("#cart-pay").disabled = $("#cart-hold").disabled = !cart.length || !shiftOpen;
+  $("#cart-clear").disabled = !cart.length;
+}
+
+function addProduct(product) {
+  const next = addToCart(cart, product);
+  if (next === cart) return saleMsg(`Keranjang penuh (maksimal ${MAX_ITEMS} baris).`, "text-red-600");
+  cart = next;
+  renderCart();
+}
+
+async function loadSaleProducts(q) {
+  const seq = ++productSeq;
+  const token = api.session()?.token;
+  try {
+    const r = await api.listProducts({ q, limit: 24 });
+    if (seq !== productSeq || api.session()?.token !== token || currentId() !== "penjualan") return;
+    saleProducts = r.items;
+    renderSaleProducts();
+  } catch (ex) {
+    if (seq === productSeq && ex.status !== 401) saleMsg(errorMessage(ex), "text-red-600");
+  }
+}
+
+async function openSalesScreen() {
+  const stale = salesLoad("penjualan");
+  $("#sale-q").value = "";
+  saleMsg("");
+  shiftOpen = false;
+  saleProducts = [];
+  renderSaleProducts();
+  renderCart();
+  $("#sale-no-shift").classList.add("hidden");
+  $("#sale-q").focus();
+  loadSaleProducts("");
+  try {
+    const shift = await api.currentShift();
+    if (stale()) return;
+    shiftOpen = Boolean(shift);
+    $("#sale-no-shift").classList.toggle("hidden", shiftOpen);
+    renderCart();
+  } catch (ex) {
+    if (!stale() && ex.status !== 401) saleMsg(errorMessage(ex), "text-red-600");
+  }
+}
+
+// Teks mirip barcode dicoba sebagai scan (barcode persis); bila tidak ada, dicari sebagai nama/SKU.
+async function submitSaleSearch(e) {
+  e.preventDefault();
+  const input = $("#sale-q");
+  const q = input.value.trim();
+  saleMsg("");
+  if (q && isBarcodeLike(q)) {
+    const token = api.session()?.token;
+    try {
+      const product = await api.productByBarcode(q);
+      if (api.session()?.token !== token || currentId() !== "penjualan") return;
+      if (product) {
+        addProduct(product);
+        input.value = "";
+        input.focus();
+        return;
+      }
+    } catch (ex) {
+      if (ex.status !== 401) saleMsg(errorMessage(ex), "text-red-600");
+      return;
+    }
+  }
+  loadSaleProducts(q);
+}
+
+function cartAction(btn) {
+  const line = cart.find((l) => String(l.product.id) === btn.dataset.productId);
+  if (!line) return;
+  const { product, quantity } = line;
+  saleMsg("");
+  const action = btn.dataset.cartAction;
+  if (action === "remove") cart = removeFromCart(cart, product.id);
+  else cart = setQuantity(cart, product.id, quantity + (action === "inc" ? 1 : -1));
+  renderCart();
+}
+
+async function holdCart() {
+  if (!cart.length || !shiftOpen) return;
+  const btn = $("#cart-hold");
+  btn.disabled = true;
+  saleMsg("");
+  try {
+    const sale = await api.holdSale(cartItems(cart));
+    cart = [];
+    heldNotice = `Transaksi ${sale.number} ditahan.`;
+    go("transaksi-ditahan");
+  } catch (ex) {
+    if (ex.status !== 401) saleMsg(errorMessage(ex), "text-red-600");
+  } finally {
+    renderCart();
+  }
+}
+
+function startPayment(target) {
+  payTarget = target;
+  go("pembayaran");
+}
+
+const payTotal = () => (payTarget ? payTarget.total : cartTotal(cart));
+
+function setPayMethod(method) {
+  payMethod = method;
+  $$("[data-pay-method]").forEach((b) => b.classList.toggle("btn-primary", b.dataset.payMethod === method));
+  $$("[data-pay-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.payPanel !== (method === "tunai" ? "tunai" : "ref")));
+  $("#pay-amount-label").textContent = method === "tunai" ? "Uang diterima (Rp)" : `Nominal ${METHODS[method]} (Rp)`;
+  // Non-tunai tidak boleh melebihi total, jadi nominal awalnya total; tunai diisi kasir (atau tombol pecahan).
+  $("#pay-amount").value = method === "tunai" ? "" : formatNumber(payTotal());
+  showText($("#pay-error"), "");
+  updateChange();
+}
+
+function updateChange() {
+  const change = payMethod === "tunai" ? changeFor(payTotal(), $("#pay-amount").value) : null;
+  $("#pay-change").textContent = change === null ? "—" : formatRupiah(change);
+}
+
+function openPaymentScreen() {
+  if (!payTarget && !cart.length) return go("penjualan");
+  const form = $("#pay-form");
+  form.reset();
+  paying = false;
+  $("#pay-submit").disabled = false;
+  $("#pay-source").textContent = payTarget ? `Transaksi ditahan ${payTarget.number}` : `${cartCount(cart)} item`;
+  $("#pay-total").textContent = formatRupiah(payTotal());
+  const buttons = cashShortcuts(payTotal()).map((n, i) => {
+    const b = el("button", "btn !py-1.5", i === 0 ? "Uang pas" : formatNumber(n));
+    b.type = "button";
+    b.dataset.payAmount = String(n);
+    return b;
+  });
+  $("#pay-shortcuts").replaceChildren(...buttons);
+  setPayMethod("tunai");
+  $("#pay-amount").focus();
+}
+
+async function submitPayment(e) {
+  e.preventDefault();
+  if (paying) return;
+  const f = e.target;
+  const err = $("#pay-error");
+  const v = { method: payMethod, amount: f.amount.value, reference: f.reference.value };
+  const errors = validatePayment(v, payTotal());
+  if (errors.length) return showText(err, errors.join(" "), "text-red-600");
+  const btn = $("#pay-submit");
+  paying = true;
+  btn.disabled = true;
+  try {
+    const payments = [paymentPayload(v)];
+    const sale = payTarget ? await api.paySale(payTarget.id, payments) : await api.createSale(cartItems(cart), payments);
+    if (!payTarget) cart = [];
+    payTarget = null;
+    lastReceipt = sale;
+    go("struk");
+  } catch (ex) {
+    if (ex.status === 401) return;
+    // Galat jaringan: transaksi bisa saja sudah tercatat, jadi kasir diminta memeriksa dulu sebelum mengulang.
+    const hint = ex instanceof ApiError ? "" : " Transaksi mungkin sudah tercatat; periksa dulu sebelum mengulang.";
+    showText(err, errorMessage(ex) + hint, "text-red-600");
+  } finally {
+    paying = false;
+    btn.disabled = false;
+  }
+}
+
+function renderReceipt() {
+  const sale = lastReceipt;
+  $("#receipt-empty").classList.toggle("hidden", Boolean(sale));
+  $("#receipt").classList.toggle("hidden", !sale);
+  if (!sale) return;
+  $("#receipt-meta").textContent = `${sale.number} · ${formatDateTime(sale.created_at)} · Kasir: ${me()?.name ?? ""}`;
+  const rows = receiptLines(sale).map((r) => {
+    const p = el("p", "flex justify-between gap-2" + (r.bold ? " font-bold" : "") + (r.rule ? " border-t border-dashed border-slate-300 pt-1" : ""));
+    p.append(el("span", "", r.left), el("span", "", r.right));
+    return p;
+  });
+  $("#receipt-lines").replaceChildren(...rows);
+}
+
+function renderHeld() {
+  const box = $("#held-list");
+  box.replaceChildren();
+  for (const sale of heldSales) {
+    const d = describeHeld(sale);
+    const card = el("div", "card");
+    const names = (sale.items ?? []).map((it) => `${it.quantity} ${it.name}`).join(", ");
+    const pay = el("button", "btn btn-primary w-full mt-3", "Bayar");
+    pay.type = "button";
+    pay.dataset.heldPay = String(sale.id);
+    card.append(el("p", "font-bold", d.title), el("p", "text-xs text-slate-500", d.number), el("p", "text-xs text-slate-500 mt-1", names));
+    card.append(el("p", "font-extrabold mt-2", d.total), pay);
+    box.append(card);
+  }
+  $("#held-empty").classList.toggle("hidden", heldSales.length > 0);
+}
+
+async function openHeldScreen() {
+  const stale = salesLoad("transaksi-ditahan");
+  heldSales = [];
+  renderHeld();
+  $("#held-empty").classList.add("hidden"); // belum dimuat: jangan klaim kosong
+  showText($("#held-msg"), heldNotice, "text-green-700");
+  heldNotice = "";
+  try {
+    const r = await api.listHeldSales();
+    if (stale()) return;
+    heldSales = r.items ?? [];
+    renderHeld();
+  } catch (ex) {
+    if (!stale() && ex.status !== 401) showText($("#held-msg"), errorMessage(ex), "text-red-600");
+  }
+}
+
 document.addEventListener("click", (e) => {
   const goEl = e.target.closest("[data-go]");
   if (goEl) {
@@ -1044,9 +1348,37 @@ document.addEventListener("click", (e) => {
     return;
   }
   const method = e.target.closest("[data-pay-method]");
-  if (method) {
-    $$("[data-pay-method]").forEach((b) => b.classList.toggle("btn-primary", b === method));
-    $$("[data-pay-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.payPanel !== method.dataset.payMethod));
+  if (method) return setPayMethod(method.dataset.payMethod);
+  const amount = e.target.closest("[data-pay-amount]");
+  if (amount) {
+    $("#pay-amount").value = formatNumber(Number(amount.dataset.payAmount));
+    return updateChange();
+  }
+  const addBtn = e.target.closest("[data-add-product]");
+  if (addBtn) {
+    const product = saleProducts.find((p) => String(p.id) === addBtn.dataset.addProduct);
+    if (product) addProduct(product);
+    return;
+  }
+  const cartBtn = e.target.closest("[data-cart-action]");
+  if (cartBtn) return cartAction(cartBtn);
+  if (e.target.closest("#cart-pay")) {
+    if (cart.length && shiftOpen) startPayment(null);
+    return;
+  }
+  if (e.target.closest("#cart-hold")) return holdCart();
+  if (e.target.closest("#cart-clear")) {
+    if (cart.length && confirm("Kosongkan keranjang? Barang yang belum dibayar atau ditahan akan dihapus dari layar.")) {
+      cart = [];
+      renderCart();
+    }
+    return;
+  }
+  if (e.target.closest("#pay-back")) return go(payTarget ? "transaksi-ditahan" : "penjualan");
+  const heldBtn = e.target.closest("[data-held-pay]");
+  if (heldBtn) {
+    const sale = heldSales.find((s) => String(s.id) === heldBtn.dataset.heldPay);
+    if (sale) startPayment(sale);
   }
 });
 
@@ -1055,6 +1387,7 @@ const REAL_FORMS = {
   "login-form": submitLogin, "user-form": saveUser, "cred-form": saveCredentials,
   "branch-form": saveBranch, "register-form": saveRegister, "product-search": searchProducts, "product-form": saveProduct,
   "shift-open-form": submitOpenShift, "shift-close-form": submitCloseShift,
+  "sale-search": submitSaleSearch, "pay-form": submitPayment,
 };
 document.addEventListener("submit", (e) => {
   const handler = REAL_FORMS[e.target.id];
@@ -1068,6 +1401,7 @@ $("#product-inactive").addEventListener("change", () => {
 });
 $("#p-cabang").addEventListener("change", loadMinimum);
 $("#uang-laci").addEventListener("input", previewDifference);
+$("#pay-amount").addEventListener("input", updateChange);
 
 $("#screen-count").textContent = String(SCREENS.length);
 window.addEventListener("hashchange", render);

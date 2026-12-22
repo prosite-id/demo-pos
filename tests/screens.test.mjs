@@ -252,6 +252,26 @@ test("pembayaran: tunai, QRIS, transfer dengan nomor referensi; tanpa kartu", ()
   assert.doesNotMatch(p, /kartu/i);
 });
 
+test("Penjualan, Pembayaran, Struk, Transaksi Ditahan: elemen nyata ada, tanpa data mockup, formulir terdaftar di app.js", () => {
+  const ids = {
+    penjualan: ["sale-search", "sale-q", "sale-products", "cart-lines", "cart-total", "cart-pay", "cart-hold", "sale-no-shift"],
+    pembayaran: ["pay-form", "pay-amount", "pay-ref", "pay-total", "pay-change", "pay-error", "pay-submit", "pay-back"],
+    struk: ["receipt", "receipt-lines", "receipt-meta", "receipt-empty"],
+    "transaksi-ditahan": ["held-list", "held-empty", "held-msg"],
+  };
+  for (const [screen, list] of Object.entries(ids)) {
+    for (const id of list) assert.match(sections[screen], new RegExp(`id="${id}"`), `${screen}: ${id}`);
+  }
+  // Tombol Bayar dan Selesaikan Pembayaran mengirim ke server, bukan sekadar pindah layar.
+  assert.doesNotMatch(sections.penjualan, /<button[^>]*id="cart-pay"[^>]*data-go/);
+  assert.doesNotMatch(sections.pembayaran, /data-go="struk"/);
+  assert.equal([...sections.pembayaran.matchAll(/<form\b/g)].length, 1);
+  for (const screen of Object.keys(ids)) assert.doesNotMatch(sections[screen], /97\.375|Kopi Susu|INV-0042|Pelanggan mengambil/, screen);
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(app, /"sale-search": submitSaleSearch/);
+  assert.match(app, /"pay-form": submitPayment/);
+});
+
 test("struk mendukung 58mm dan 80mm", () => {
   assert.match(sections.struk, /data-receipt-width="58"/);
   assert.match(sections.struk, /data-receipt-width="80"/);
