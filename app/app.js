@@ -40,6 +40,7 @@ import {
   EXPORT_FORMATS, GROUP_BY, defaultRange, exportFilename, labelHeaders, marginLabel, reportPeriodLabel, reportQuery,
   rowLabels, summaryCards, validateReportRange,
 } from "./report.mjs";
+import { alertLine, branchRows, dashboardAlertQuery, dashboardCards, dashboardReportQuery } from "./dashboard.mjs";
 import {
   credentialsPayload, editPayload, needsBranch, needsPin, newUserPayload,
   validateCredentials, validateEdit, validateNewUser,
@@ -151,6 +152,7 @@ function render() {
     if (id === "form-produk") openProductForm(editingProduct);
     if (id === "promo") openPromos();
     if (id === "laporan") openReport();
+    if (id === "dashboard") loadDashboard();
     if (id === "buka-shift") openShiftScreen();
     if (id === "tutup-shift") closeShiftScreen();
   }
@@ -3042,6 +3044,74 @@ function openReport() {
   loadReport();
 }
 
+// ---- Dashboard Semua Cabang (layar 17) ----
+
+let dashSeq = 0;
+const dashMsg = (text, cls) => showText($("#dash-msg"), text, cls);
+
+function renderDashboard({ report, alerts, branches }) {
+  $("#dash-cards").replaceChildren(
+    ...dashboardCards(report, alerts).map((c) => {
+      const box = el("div", "kpi");
+      box.append(el("p", "", c.note ? `${c.label} · ${c.note}` : c.label), el("p", c.negative ? "!text-red-600" : "", c.value));
+      return box;
+    }),
+  );
+  const body = $("#dash-branches");
+  body.replaceChildren();
+  if (!branches) emptyRow(body, 4, "Daftar cabang tidak tersedia.");
+  else if (!branches.length) emptyRow(body, 4, "Belum ada cabang.");
+  else {
+    for (const r of branchRows(branches, report)) {
+      tableRow(body, (cell) => {
+        cell(r.name);
+        cell(r.netSales === null ? "—" : formatRupiah(r.netSales));
+        cell(r.transactions === null ? "—" : formatNumber(r.transactions));
+        const badge = el("span", `badge ${r.status.cls}`.trim(), r.status.label);
+        cell("").append(badge);
+      });
+    }
+  }
+  const list = $("#dash-alerts");
+  list.replaceChildren();
+  if (!alerts) emptyRow(list, 3, "Peringatan stok tidak tersedia.");
+  else if (!alerts.items.length) emptyRow(list, 3, "Tidak ada barang di bawah stok minimum.");
+  else {
+    for (const a of alerts.items.map(alertLine)) tableRow(list, (cell) => [a.branch, a.product, a.stock].forEach((t) => cell(t)));
+    if (alerts.total > alerts.items.length) emptyRow(list, 3, `…dan ${formatNumber(alerts.total - alerts.items.length)} barang lainnya di layar Stok.`);
+  }
+}
+
+async function loadDashboard() {
+  const seq = ++dashSeq;
+  const token = api.session()?.token;
+  const query = dashboardReportQuery();
+  $("#dash-period").textContent = `Hari ini ${reportPeriodLabel(query.from, query.to)}`;
+  dashMsg("Memuat dashboard…");
+  $("#dash-refresh").disabled = true;
+  for (const id of ["#dash-cards", "#dash-branches", "#dash-alerts"]) $(id).replaceChildren();
+  // Tiap bagian dimuat terpisah: satu yang gagal tidak mengosongkan bagian lain.
+  const [report, alerts, branches] = await Promise.allSettled([
+    api.getSalesReport(query),
+    api.listStockAlerts(dashboardAlertQuery()),
+    api.listBranches(),
+  ]);
+  if (seq !== dashSeq) return;
+  $("#dash-refresh").disabled = false;
+  if (api.session()?.token !== token || currentId() !== "dashboard") return;
+  const failed = [report, alerts, branches].filter((r) => r.status === "rejected");
+  if (failed.some((r) => r.reason?.status === 401)) return; // sesi berakhir: layar Masuk yang tampil
+  dashMsg(
+    failed.length ? `Sebagian data gagal dimuat. ${stockError(failed[0].reason)}` : "",
+    failed.length ? "text-red-600" : "",
+  );
+  renderDashboard({
+    report: report.value ?? null,
+    alerts: alerts.value ?? null,
+    branches: branches.value ?? null,
+  });
+}
+
 document.addEventListener("click", (e) => {
   const goEl = e.target.closest("[data-go]");
   if (goEl) {
@@ -3093,6 +3163,7 @@ document.addEventListener("click", (e) => {
   if (promoBtn) return promoAction(promoBtn);
   const reportBtn = e.target.closest("[data-report-export]");
   if (reportBtn) return exportReport(reportBtn);
+  if (e.target.closest("#dash-refresh")) return loadDashboard();
   if (e.target.closest("#po-prev")) return pagePurchases(-1);
   if (e.target.closest("#po-next")) return pagePurchases(1);
   if (e.target.closest("#po-detail-close")) return $("#po-detail").classList.add("hidden");

@@ -213,6 +213,9 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     getSalesReport: (params) => request("GET", "/api/reports/sales" + queryString(params)),
     exportSalesReport: (params, format) =>
       request("GET", "/api/reports/sales/export" + queryString({ ...params, format }), { blob: true }),
+    // Peringatan stok di bawah minimum, paling kritis dulu: { items, total }. Owner: semua cabang (atau branch_id).
+    listStockAlerts: ({ branch_id, limit, offset } = {}) =>
+      request("GET", "/api/stock/alerts" + queryString({ branch_id, limit, offset })),
     getProduct: (id) => request("GET", productPath(id)),
     setMinimum: (branchId, productId, minimum) =>
       request("PUT", branchPath(branchId, `/stock/${encodeURIComponent(productId)}/minimum`), { body: { minimum } }),
