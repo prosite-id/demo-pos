@@ -1,0 +1,44 @@
+# Alur & 22 layar POS Modern (fase 1, web responsif)
+
+Mockup interaktif ada di `app/index.html` (jalankan `npm start`, buka `/`). Pilih peran di layar Masuk; menu dan tombol menyesuaikan batas wewenang. Daftar layar, peran, dan alur dimodelkan di `app/screens.mjs`.
+
+| No | Layar | Peran |
+|----|-------|-------|
+| 1 | Masuk | semua |
+| 2 | Buka Shift | Kasir |
+| 3 | Penjualan (scan/cari, keranjang) | Kasir |
+| 4 | Pembayaran (tunai, QRIS, transfer; nominal + no. referensi) | Kasir |
+| 5 | Struk (58/80 mm) | semua |
+| 6 | Transaksi Ditahan | Kasir |
+| 7 | Riwayat Transaksi | semua |
+| 8 | Tutup Shift | Kasir |
+| 9 | Void / Refund (PIN supervisor) | Kasir (ajukan), Kepala Toko (setujui) |
+| 10 | Stok & Peringatan Minimum | Kepala Toko, Owner |
+| 11 | Penerimaan Barang | Kepala Toko |
+| 12 | Stok Opname | Kepala Toko |
+| 13 | Transfer Stok Antar Cabang | Kepala Toko |
+| 14 | Pembelian (daftar PO) | Kepala Toko, Owner |
+| 15 | Buat PO | Kepala Toko, Owner |
+| 16 | Supplier | Kepala Toko, Owner |
+| 17 | Dashboard Semua Cabang | Owner |
+| 18 | Master Produk | Owner |
+| 19 | Form Produk & Harga | Owner |
+| 20 | Promo & Diskon | Owner |
+| 21 | Laporan & Ekspor (omzet, HPP, laba kotor; Excel/CSV) | Owner |
+| 22 | Pengaturan | Owner |
+
+```mermaid
+flowchart LR
+  L[1 Masuk] --> BS[2 Buka Shift] --> P[3 Penjualan] --> B[4 Pembayaran] --> S[5 Struk] --> P
+  P --> H[6 Ditahan] --> P
+  P --> TS[8 Tutup Shift] --> L
+  R[7 Riwayat] --> S
+  R --> V[9 Void/Refund]
+  L --> ST[10 Stok] --> PB[11 Penerimaan] & OP[12 Opname] & TR[13 Transfer] & PO[15 Buat PO]
+  PO --> PL[14 Pembelian] --> PB
+  L --> D[17 Dashboard] --> LP[21 Laporan]
+  D --> MP[18 Master Produk] --> FP[19 Form Produk]
+  MP --> PR[20 Promo]
+```
+
+Asumsi yang perlu dikonfirmasi klien: PO/Supplier dapat dibuka Kepala Toko dan Owner; Owner hanya melihat Stok, tidak mengubahnya.
