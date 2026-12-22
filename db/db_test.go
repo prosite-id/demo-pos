@@ -37,8 +37,8 @@ func TestMigrateIdempoten(t *testing.T) {
 	if err := conn.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 7 {
-		t.Fatalf("schema_migrations berisi %d baris, diharapkan 7", n)
+	if n != 8 {
+		t.Fatalf("schema_migrations berisi %d baris, diharapkan 8", n)
 	}
 }
 
