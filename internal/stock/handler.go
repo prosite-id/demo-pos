@@ -15,9 +15,9 @@ const (
 	maxLimit     = 200
 )
 
-// Handler memasang endpoint barang masuk, stok opname, dan peringatan stok minimum. Mencatat penerimaan
-// dan opname hanya untuk peran dengan hak stock.receive/stock.opname (Kepala Toko) dan selalu di cabang
-// miliknya. Membaca riwayat dan peringatan butuh stock.view: Kepala Toko cabangnya, Owner semua cabang.
+// Handler memasang endpoint barang masuk, stok opname, transfer antar cabang, dan peringatan stok minimum.
+// Mencatat penerimaan, opname, dan transfer hanya untuk peran dengan hak stock.receive/stock.opname/
+// stock.transfer (Kepala Toko) dan selalu dari cabang miliknya. Membaca riwayat dan peringatan butuh stock.view: Kepala Toko cabangnya, Owner semua cabang.
 type Handler struct {
 	svc  *Service
 	auth *auth.Handler
@@ -32,6 +32,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/stock/opnames", h.auth.Require(auth.PermStockOpname, http.HandlerFunc(h.opname)))
 	mux.Handle("GET /api/stock/opnames", h.auth.Require(auth.PermStockView, http.HandlerFunc(h.listOpnames)))
 	mux.Handle("GET /api/stock/alerts", h.auth.Require(auth.PermStockView, http.HandlerFunc(h.alerts)))
+	mux.Handle("POST /api/stock/transfers", h.auth.Require(auth.PermStockTransfer, http.HandlerFunc(h.transfer)))
+	mux.Handle("GET /api/stock/transfers/{id}", h.auth.Require(auth.PermStockView, http.HandlerFunc(h.getTransfer)))
+	mux.Handle("GET /api/stock/transfers", h.auth.Require(auth.PermStockView, http.HandlerFunc(h.listTransfers)))
 }
 
 func (h *Handler) receive(w http.ResponseWriter, r *http.Request) {
@@ -202,8 +205,11 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, ErrProductUnavailable), errors.Is(err, ErrProductNotFound), errors.Is(err, ErrSupplierUnavailable):
+	case errors.Is(err, ErrProductUnavailable), errors.Is(err, ErrProductNotFound), errors.Is(err, ErrSupplierUnavailable),
+		errors.Is(err, ErrBranchUnavailable):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, ErrInsufficientStock):
+		writeError(w, http.StatusConflict, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, "kesalahan server")
 	}
