@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"app/db"
+	"app/internal/auth"
 )
 
 func healthHandler(w http.ResponseWriter, _ *http.Request) {
@@ -34,6 +35,14 @@ func newServer(addr string, h http.Handler) *http.Server {
 	}
 }
 
+// newMux merakit rute API; dipisah dari main agar bisa dites.
+func newMux(svc *auth.Service) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", healthHandler)
+	auth.NewHandler(svc).Register(mux)
+	return mux
+}
+
 func main() {
 	conn, err := db.Open(env("DB_PATH", "pos.db"))
 	if err != nil {
@@ -44,9 +53,18 @@ func main() {
 		log.Fatal(err)
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", healthHandler)
+	svc, err := auth.NewService(auth.NewStore(conn), os.Getenv("AUTH_SECRET"))
+	if err != nil {
+		log.Fatalf("konfigurasi auth: %v", err)
+	}
+	svc.SetClientIPHeader(os.Getenv("AUTH_CLIENT_IP_HEADER"))
+	if name, pass := os.Getenv("AUTH_OWNER_USERNAME"), os.Getenv("AUTH_OWNER_PASSWORD"); name != "" {
+		if err := svc.EnsureOwner(name, pass); err != nil {
+			log.Fatalf("buat akun owner awal: %v", err)
+		}
+	}
+
 	addr := ":" + env("PORT", "8080")
 	log.Printf("POS Modern API di %s", addr)
-	log.Fatal(newServer(addr, mux).ListenAndServe())
+	log.Fatal(newServer(addr, newMux(svc)).ListenAndServe())
 }
