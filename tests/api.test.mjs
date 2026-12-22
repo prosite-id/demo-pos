@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { ApiError, SESSION_KEY, createApi, errorMessage } from "../app/api.mjs";
+
+const memoryStorage = () => {
+  const m = new Map();
+  return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), raw: m };
+};
+
+const reply = (status, body, headers = {}) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  headers: { get: (h) => headers[h] ?? null },
+  json: async () => {
+    if (body === undefined) throw new SyntaxError("no body");
+    return body;
+  },
+});
+
+const OWNER = { id: 1, username: "ryan", name: "Ryan", role: "owner", active: true, permissions: [] };
+const future = () => new Date(Date.now() + 3600e3).toISOString();
+
+function setup(handler) {
+  const calls = [];
+  const storage = memoryStorage();
+  const unauthorized = [];
+  const api = createApi({
+    storage,
+    base: "http://x",
+    onUnauthorized: () => unauthorized.push(1),
+    fetchFn: async (url, init) => {
+      calls.push({ url, ...init, body: init.body && JSON.parse(init.body) });
+      return handler(url, init, calls.length);
+    },
+  });
+  return { api, calls, storage, unauthorized };
+}
+
+const loginOk = () => reply(200, { token: "tok.sig", expires_at: future(), user: OWNER });
+
+test("login: kirim username + password ke /api/auth/login tanpa Authorization, simpan sesi", async () => {
+  const { api, calls, storage } = setup(loginOk);
+  const user = await api.login("ryan", "rahasia123");
+  assert.deepEqual(user, OWNER);
+  assert.equal(calls[0].url, "http://x/api/auth/login");
+  assert.equal(calls[0].method, "POST");
+  assert.deepEqual(calls[0].body, { username: "ryan", password: "rahasia123" });
+  assert.equal(calls[0].headers.Authorization, undefined);
+  const saved = JSON.parse(storage.getItem(SESSION_KEY));
+  assert.equal(saved.token, "tok.sig");
+  assert.equal(saved.user.role, "owner");
+  assert.ok(!storage.getItem(SESSION_KEY).includes("rahasia123"), "kata sandi tidak boleh tersimpan");
+  assert.equal(api.session().user.name, "Ryan");
+});
+
+test("login gagal (401): pesan server dipakai, sesi tidak dibuat, onUnauthorized tidak dipicu", async () => {
+  const { api, storage, unauthorized } = setup(() => reply(401, { error: "username atau kredensial salah" }));
+  await assert.rejects(api.login("ryan", "salah"), (e) => e instanceof ApiError && e.status === 401);
+  assert.equal(storage.getItem(SESSION_KEY), null);
+  assert.equal(unauthorized.length, 0);
+  assert.equal(errorMessage(new ApiError(401, "username atau kredensial salah")), "username atau kredensial salah");
+});
+
+test("login terkunci (429): membawa Retry-After dan pesan menit", async () => {
+  const { api } = setup(() => reply(429, { error: "terlalu banyak" }, { "Retry-After": "240" }));
+  await assert.rejects(api.login("ryan", "x"), (e) => {
+    assert.equal(e.status, 429);
+    assert.equal(e.retryAfter, 240);
+    assert.match(errorMessage(e), /4 menit/);
+    return true;
+  });
+});
+
+test("errorMessage: galat jaringan dan server tidak membocorkan detail", () => {
+  assert.match(errorMessage(new TypeError("fetch failed")), /Tidak dapat terhubung/);
+  assert.match(errorMessage(new ApiError(500, "SQLITE_ERROR: no such table")), /Server sedang bermasalah/);
+  assert.match(errorMessage(new ApiError(403, "peran tidak berwenang untuk aksi ini")), /tidak berwenang/);
+});
+
+test("permintaan terautentikasi mengirim Bearer token; tanpa sesi langsung ditolak tanpa memanggil server", async () => {
+  const { api, calls, unauthorized } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(200, [])));
+  await assert.rejects(api.listUsers(), (e) => e.status === 401);
+  assert.equal(calls.length, 0);
+  assert.equal(unauthorized.length, 1);
+  await api.login("ryan", "rahasia123");
+  await api.listUsers();
+  assert.equal(calls[1].url, "http://x/api/users");
+  assert.equal(calls[1].headers.Authorization, "Bearer tok.sig");
+});
+
+test("401 pada permintaan terautentikasi menghapus sesi dan memicu onUnauthorized", async () => {
+  const { api, storage, unauthorized } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(401, { error: "token tidak valid atau kedaluwarsa" })));
+  await api.login("ryan", "rahasia123");
+  await assert.rejects(api.me(), (e) => e.status === 401);
+  assert.equal(storage.getItem(SESSION_KEY), null);
+  assert.equal(unauthorized.length, 1);
+});
+
+test("403 tidak menghapus sesi", async () => {
+  const { api, storage } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(403, { error: "peran tidak berwenang untuk aksi ini" })));
+  await api.login("ryan", "rahasia123");
+  await assert.rejects(api.listUsers(), (e) => e.status === 403);
+  assert.ok(storage.getItem(SESSION_KEY));
+});
+
+test("sesi kedaluwarsa atau rusak dibuang saat dibaca", () => {
+  const { api, storage } = setup(() => reply(200, {}));
+  storage.setItem(SESSION_KEY, JSON.stringify({ token: "t", expiresAt: new Date(Date.now() - 1000).toISOString(), user: OWNER }));
+  assert.equal(api.session(), null);
+  assert.equal(storage.getItem(SESSION_KEY), null);
+  storage.setItem(SESSION_KEY, "{bukan json");
+  assert.equal(api.session(), null);
+  storage.setItem(SESSION_KEY, JSON.stringify({ token: "t", user: { role: "admin" } }));
+  assert.equal(api.session(), null, "peran tak dikenal ditolak");
+});
+
+test("logout: memanggil /api/auth/logout lalu menghapus sesi; tetap menghapus bila server gagal", async () => {
+  const a = setup((url) => (url.endsWith("/login") ? loginOk() : reply(204)));
+  await a.api.login("ryan", "rahasia123");
+  await a.api.logout();
+  assert.equal(a.calls[1].url, "http://x/api/auth/logout");
+  assert.equal(a.calls[1].method, "POST");
+  assert.equal(a.storage.getItem(SESSION_KEY), null);
+
+  const b = setup((url) => {
+    if (url.endsWith("/login")) return loginOk();
+    throw new TypeError("fetch failed");
+  });
+  await b.api.login("ryan", "rahasia123");
+  await b.api.logout();
+  assert.equal(b.storage.getItem(SESSION_KEY), null);
+
+  await b.api.logout(); // tanpa sesi: tidak error dan tidak memanggil server
+  assert.equal(b.calls.length, 2);
+});
+
+test("me memperbarui data pengguna di sesi (peran dibaca dari server)", async () => {
+  const { api } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(200, { ...OWNER, role: "kepala_toko", branch_id: 1 })));
+  await api.login("ryan", "rahasia123");
+  await api.me();
+  assert.equal(api.session().user.role, "kepala_toko");
+});
+
+test("endpoint kelola pengguna memakai metode dan path yang sesuai kontrak server", async () => {
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(url.includes("/users/") && !url.endsWith("/users/") ? 204 : 200, {})));
+  await api.login("ryan", "rahasia123");
+  await api.createUser({ username: "sari", name: "Sari", role: "kasir", branch_id: 1, password: "abcdefgh" });
+  await api.updateUser(7, { name: "Sari W" });
+  await api.setActive(7, false);
+  await api.setActive(7, true);
+  await api.resetCredentials(7, { password: "abcdefgh2" });
+  await api.unlock(7);
+  assert.deepEqual(
+    calls.slice(1).map((c) => `${c.method} ${c.url.replace("http://x", "")}`),
+    [
+      "POST /api/users",
+      "PATCH /api/users/7",
+      "POST /api/users/7/deactivate",
+      "POST /api/users/7/activate",
+      "POST /api/users/7/credentials",
+      "POST /api/users/7/unlock",
+    ],
+  );
+  assert.deepEqual(calls[2].body, { name: "Sari W" });
+  assert.equal(calls[3].body, undefined);
+});
+
+test("id di path di-encode (tidak bisa menyelipkan path lain)", async () => {
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(204)));
+  await api.login("ryan", "rahasia123");
+  await api.unlock("7/../../auth/logout");
+  assert.equal(calls[1].url, "http://x/api/users/7%2F..%2F..%2Fauth%2Flogout/unlock");
+});
+
+test("isi galat bukan JSON (mis. dari proxy) tetap menghasilkan ApiError", async () => {
+  const { api } = setup(() => reply(502, undefined));
+  await assert.rejects(api.login("a", "b"), (e) => e instanceof ApiError && e.status === 502 && e.message === "");
+});
