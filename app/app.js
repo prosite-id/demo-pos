@@ -27,6 +27,12 @@ import {
   validateTransfer,
 } from "./transfer.mjs";
 import {
+  PURCHASE_PAGE_SIZE, SUPPLIER_PAGE_SIZE, activeSuppliers, canCancelPurchase, canReceivePurchase, canSendPurchase,
+  lastPageStart, newSupplierPayload, purchaseLinesTotal, purchasePayload, purchaseQuery, purchaseReceiptPayload,
+  purchaseStatusClass, purchaseStatusLabel, receiveLinesFromPurchase, receivedLines, supplierPatch, supplierQuery,
+  validatePurchase, validatePurchaseReceipt, validateSupplier,
+} from "./purchase.mjs";
+import {
   credentialsPayload, editPayload, needsBranch, needsPin, newUserPayload,
   validateCredentials, validateEdit, validateNewUser,
 } from "./users.mjs";
@@ -130,6 +136,9 @@ function render() {
     if (id === "penerimaan-barang") openReceipt();
     if (id === "stok-opname") openOpname();
     if (id === "transfer-stok") openTransfer();
+    if (id === "pembelian") openPurchases();
+    if (id === "buat-po") openPurchaseForm();
+    if (id === "supplier") openSuppliers();
     if (id === "master-produk") openProducts();
     if (id === "form-produk") openProductForm(editingProduct);
     if (id === "buka-shift") openShiftScreen();
@@ -1666,13 +1675,14 @@ function lineSubtotalText(l) {
   return qty === null || cost === null ? "—" : formatRupiah(qty * cost);
 }
 
-function lineInput(l, field, label, width) {
+// key menentukan atribut data-{key}-id / data-{key}-field yang dibaca penangan "input" (penerimaan: line, PO: po).
+function lineInput(l, field, label, width, key = "line") {
   const input = el("input", `inp ${width}`);
   input.value = l[field];
   input.inputMode = "numeric";
   input.autocomplete = "off";
-  input.dataset.lineId = String(l.productId);
-  input.dataset.lineField = field;
+  input.dataset[`${key}Id`] = String(l.productId);
+  input.dataset[`${key}Field`] = field;
   input.setAttribute("aria-label", `${label} ${l.name}`);
   return input;
 }
@@ -1686,7 +1696,7 @@ function renderGoodsLines() {
   body.replaceChildren();
   for (const l of goodsLines) {
     tableRow(body, (cell) => {
-      cell(`${l.name} (${l.sku})`);
+      cell(`${l.name} (${l.sku})${l.remaining ? ` · sisa ${formatNumber(l.remaining)}` : ""}`);
       cell("").append(lineInput(l, "quantity", "Jumlah diterima", "!w-24"));
       cell("").append(lineInput(l, "unitCost", "Harga beli", "!w-32"));
       cell(lineSubtotalText(l)).dataset.subtotal = String(l.productId);
@@ -1717,18 +1727,91 @@ function addReceiptProduct(product) {
   $(`[data-line-id="${product.id}"][data-line-field="quantity"]`)?.focus();
 }
 
+// Penerimaan dari PO: PO dipilih di #receipt-po (kosong = penerimaan langsung tanpa PO). PO yang ditunjuk dari
+// daftar PO ("Terima barang") dipilih otomatis saat layar dibuka.
+let pendingReceivePo = 0;
+let receivePo = null; // rincian PO terpilih dari server; null = belum dimuat atau tanpa PO
+let receivePoSeq = 0;
+const receivePoId = () => Number($("#receipt-po").value) || 0;
+const receivePoMsg = (text, cls) => showText($("#receipt-po-msg"), text, cls);
+
+// Mode PO: barang diambil dari PO, jadi pencarian barang disembunyikan.
+function syncReceiveMode() {
+  const fromPo = receivePoId() > 0;
+  $("#receipt-search").classList.toggle("hidden", fromPo);
+  $("#receipt-search-msg").classList.toggle("hidden", fromPo || !$("#receipt-search-msg").textContent);
+  $("#receipt-results").classList.toggle("hidden", fromPo || !receiptFound.length);
+}
+
+async function chooseReceivePo() {
+  const id = receivePoId();
+  const seq = ++receivePoSeq;
+  receiptSeq++; // pencarian barang yang masih berjalan diabaikan
+  goodsLines = [];
+  receiptFound = [];
+  receivePo = null;
+  receiptError("");
+  receivePoMsg("");
+  syncReceiveMode();
+  renderReceiptResults();
+  renderGoodsLines();
+  if (!id) return;
+  const token = api.session()?.token;
+  try {
+    const po = await api.getPurchase(id);
+    if (seq !== receivePoSeq || api.session()?.token !== token || currentId() !== "penerimaan-barang") return;
+    receivePo = po;
+    goodsLines = receiveLinesFromPurchase(po);
+    renderGoodsLines();
+    if (goodsLines.length) receivePoMsg("Kosongkan jumlah (atau isi 0) untuk barang yang belum datang; PO tetap dipesan sampai seluruhnya diterima.");
+    else receiptError(`${po.number} tidak punya sisa pesanan untuk diterima.`);
+  } catch (ex) {
+    if (seq !== receivePoSeq || ex.status === 401) return;
+    $("#receipt-po").value = "";
+    syncReceiveMode();
+    receiptError(`${stockError(ex)} Pilih PO lain atau terima tanpa PO.`);
+  }
+}
+
+async function loadReceivePurchases(selectId) {
+  const token = api.session()?.token;
+  const select = $("#receipt-po");
+  try {
+    const r = await api.listPurchases({ status: "dipesan", limit: 200 });
+    if (api.session()?.token !== token || currentId() !== "penerimaan-barang") return;
+    select.append(...r.items.map((po) => new Option(`${po.number} · ${po.supplier_name}`, String(po.id))));
+    if (r.total > r.items.length) receivePoMsg(`Hanya ${r.items.length} dari ${r.total} PO dipesan yang ditampilkan.`);
+    if (selectId && r.items.some((po) => po.id === selectId)) {
+      select.value = String(selectId);
+      await chooseReceivePo();
+    }
+  } catch (ex) {
+    if (ex.status !== 401 && currentId() === "penerimaan-barang") {
+      receivePoMsg(`Daftar PO gagal dimuat. ${stockError(ex)} Penerimaan tanpa PO tetap bisa dipakai.`, "text-red-600");
+    }
+  }
+}
+
 function openReceipt() {
   goodsLines = [];
   receiptFound = [];
+  receivePo = null;
   receiptSeq++;
+  receivePoSeq++;
   $("#receipt-form").reset();
   $("#receipt-q").value = "";
   receiptError("");
   receiptSearchMsg("");
+  receivePoMsg("");
+  $("#receipt-po").replaceChildren(new Option("— Tanpa PO (penerimaan langsung) —", ""));
   $("#receipt-done").classList.add("hidden");
   $("#receipt-panel").classList.remove("hidden");
+  syncReceiveMode();
   renderReceiptResults();
   renderGoodsLines();
+  const fromList = pendingReceivePo;
+  pendingReceivePo = 0;
+  loadReceivePurchases(fromList);
   $("#receipt-q").focus();
 }
 
@@ -1770,24 +1853,30 @@ async function submitReceipt(e) {
   e.preventDefault();
   if (receiptSaving) return;
   const reference = $("#sj").value;
-  const errors = validateReceipt(reference, goodsLines);
+  const poId = receivePoId();
+  if (poId && receivePo?.id !== poId) return receiptError("Rincian PO belum selesai dimuat. Tunggu sebentar lalu coba lagi.");
+  const errors = poId ? validatePurchaseReceipt(reference, goodsLines) : validateReceipt(reference, goodsLines);
   if (errors.length) return receiptError(errors.join(" "));
   receiptError("");
   const token = api.session()?.token;
   const stale = () => api.session()?.token !== token || currentId() !== "penerimaan-barang";
-  const count = goodsLines.length;
+  const count = poId ? receivedLines(goodsLines).length : goodsLines.length;
+  const source = poId ? ` dari ${receivePo.number}` : "";
   const btn = $("#receipt-submit");
   receiptSaving = true;
   btn.disabled = true;
   try {
-    const rc = await api.createReceipt(receiptPayload(reference, goodsLines));
+    const rc = poId
+      ? await api.receivePurchase(poId, purchaseReceiptPayload(reference, goodsLines))
+      : await api.createReceipt(receiptPayload(reference, goodsLines));
     if (stale()) return;
     goodsLines = [];
     receiptFound = [];
+    receivePo = null;
     renderReceiptResults();
     renderGoodsLines();
     $("#receipt-done-msg").textContent =
-      `Penerimaan ${rc.number} tersimpan: ${count} barang senilai ${formatRupiah(rc.total)}. Stok bertambah dan harga beli produk diperbarui.`;
+      `Penerimaan ${rc.number}${source} tersimpan: ${count} barang senilai ${formatRupiah(rc.total)}. Stok bertambah dan harga beli produk diperbarui.`;
     $("#receipt-done").classList.remove("hidden");
     $("#receipt-panel").classList.add("hidden");
   } catch (ex) {
@@ -2128,8 +2217,467 @@ async function submitTransfer(e) {
   }
 }
 
+// ---- Supplier, Pembelian (PO), dan Buat PO (layar 14-16) ----
+
+const isOwner = () => getRole() === "owner";
+const rangeText = (offset, count, total, noun) => (count ? `${offset + 1}–${offset + count} dari ${total} ${noun}` : "");
+
+// Mengisi pilihan cabang aktif (Owner). Mengembalikan false bila gagal atau layar sudah berganti.
+async function fillBranchSelect(select, screen, withAll, onError) {
+  const token = api.session()?.token;
+  try {
+    const list = (await api.listBranches()).filter((b) => b.active);
+    if (api.session()?.token !== token || currentId() !== screen) return false;
+    select.replaceChildren(
+      ...(withAll ? [new Option("Semua cabang", "")] : []),
+      ...list.map((b) => new Option(`${b.name} (${b.code})`, String(b.id))),
+    );
+    return true;
+  } catch (ex) {
+    if (ex.status !== 401) onError(`Daftar cabang gagal dimuat. ${errorMessage(ex)}`);
+    return false;
+  }
+}
+
+// -- Supplier --
+
+let supplierItems = [];
+let supplierTotal = 0;
+let supplierOffset = 0;
+let supplierText = "";
+let supplierSeq = 0;
+let supplierSaving = false;
+let editingSupplier = null; // supplier yang diubah; null = tambah baru
+const supplierMsg = (text, cls) => showText($("#supplier-msg"), text, cls);
+const supplierFormError = (text) => showText($("#supplier-form-error"), text, "text-red-600");
+
+function renderSuppliers() {
+  const body = $("#supplier-body");
+  body.replaceChildren();
+  for (const s of supplierItems) {
+    tableRow(body, (cell) => {
+      cell(s.name);
+      cell(s.phone || "—");
+      cell(s.address || "—");
+      cell("").append(statusBadge(s.active));
+      const actions = cell("");
+      actions.className = "space-x-1";
+      actions.append(
+        rowAction("supplierAction", "Ubah", "edit", s.id),
+        s.active
+          ? rowAction("supplierAction", "Nonaktifkan", "deactivate", s.id, "btn-danger")
+          : rowAction("supplierAction", "Aktifkan", "activate", s.id),
+      );
+    });
+  }
+  if (!supplierItems.length) emptyRow(body, 5, "Supplier tidak ditemukan.");
+  $("#supplier-range").textContent = rangeText(supplierOffset, supplierItems.length, supplierTotal, "supplier");
+  $("#supplier-prev").disabled = supplierOffset === 0;
+  $("#supplier-next").disabled = supplierOffset + supplierItems.length >= supplierTotal;
+}
+
+async function loadSuppliers() {
+  const seq = ++supplierSeq;
+  const token = api.session()?.token;
+  try {
+    const r = await api.listSuppliers(supplierQuery({ q: supplierText, offset: supplierOffset }));
+    if (seq !== supplierSeq || api.session()?.token !== token || currentId() !== "supplier") return;
+    const last = lastPageStart(r.total, SUPPLIER_PAGE_SIZE);
+    if (!r.items.length && last < supplierOffset) {
+      supplierOffset = last; // halaman yang diminta sudah kosong: mundur ke halaman terakhir yang ada
+      return loadSuppliers();
+    }
+    supplierItems = r.items;
+    supplierTotal = r.total;
+    renderSuppliers();
+  } catch (ex) {
+    if (seq === supplierSeq && ex.status !== 401) supplierMsg(stockError(ex), "text-red-600");
+  }
+}
+
+function closeSupplierForm() {
+  editingSupplier = null;
+  $("#supplier-form").classList.add("hidden");
+}
+
+function openSupplierForm(supplier) {
+  const f = $("#supplier-form");
+  editingSupplier = supplier;
+  f.reset();
+  supplierFormError("");
+  $("#supplier-form-title").textContent = supplier ? `Ubah supplier: ${supplier.name}` : "Tambah supplier";
+  f.name.value = supplier?.name ?? "";
+  f.phone.value = supplier?.phone ?? "";
+  f.address.value = supplier?.address ?? "";
+  f.classList.remove("hidden");
+  f.name.focus();
+}
+
+function openSuppliers() {
+  supplierItems = [];
+  supplierTotal = supplierOffset = 0;
+  supplierText = "";
+  $("#supplier-q").value = "";
+  closeSupplierForm();
+  supplierMsg("");
+  renderSuppliers();
+  $("#supplier-next").disabled = true; // belum dimuat
+  loadSuppliers();
+}
+
+function searchSuppliers(e) {
+  e.preventDefault();
+  supplierText = $("#supplier-q").value.trim();
+  supplierOffset = 0;
+  supplierMsg("");
+  loadSuppliers();
+}
+
+function pageSuppliers(step) {
+  supplierOffset = Math.max(0, supplierOffset + step * SUPPLIER_PAGE_SIZE);
+  supplierMsg("");
+  loadSuppliers();
+}
+
+async function saveSupplier(e) {
+  e.preventDefault();
+  if (supplierSaving) return;
+  const f = e.target;
+  const v = { name: f.name.value, phone: f.phone.value, address: f.address.value };
+  const errors = validateSupplier(v);
+  if (errors.length) return supplierFormError(errors.join(" "));
+  const target = editingSupplier;
+  const patch = target ? supplierPatch(target, v) : null;
+  if (target && !Object.keys(patch).length) return supplierFormError("Tidak ada perubahan untuk disimpan.");
+  supplierFormError("");
+  const btn = $("#supplier-save");
+  supplierSaving = true;
+  btn.disabled = true;
+  try {
+    if (target) await api.updateSupplier(target.id, patch);
+    else await api.createSupplier(newSupplierPayload(v));
+    if (currentId() !== "supplier") return;
+    closeSupplierForm();
+    supplierMsg(`Supplier ${v.name.trim()} ${target ? "diperbarui" : "ditambahkan"}.`, "text-green-700");
+    if (!target) {
+      // Supplier baru harus terlihat: kosongkan pencarian dan kembali ke halaman pertama.
+      supplierText = "";
+      supplierOffset = 0;
+      $("#supplier-q").value = "";
+    }
+    loadSuppliers();
+  } catch (ex) {
+    if (ex.status === 401 || currentId() !== "supplier") return;
+    // Galat jaringan: supplier bisa saja sudah tersimpan, jadi jangan diulang sebelum daftar diperiksa.
+    const hint = ex instanceof ApiError || target ? "" : " Supplier mungkin sudah tersimpan; periksa daftar sebelum mengulang.";
+    supplierFormError(stockError(ex) + hint);
+  } finally {
+    supplierSaving = false;
+    btn.disabled = false;
+  }
+}
+
+async function supplierAction(btn) {
+  const supplier = supplierItems.find((s) => s.id === Number(btn.dataset.rowId));
+  if (!supplier) return;
+  const action = btn.dataset.supplierAction;
+  if (action === "edit") return openSupplierForm(supplier);
+  supplierMsg("");
+  if (action === "deactivate" && !confirm(`Nonaktifkan ${supplier.name}? Supplier ini tidak bisa dipilih di PO baru.`)) return;
+  btn.disabled = true;
+  try {
+    await api.updateSupplier(supplier.id, { active: action === "activate" });
+    if (currentId() !== "supplier") return;
+    supplierMsg(`${supplier.name} ${action === "activate" ? "diaktifkan" : "dinonaktifkan"}.`, "text-green-700");
+    loadSuppliers();
+  } catch (ex) {
+    if (ex.status !== 401) supplierMsg(stockError(ex), "text-red-600");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// -- Daftar PO --
+
+let poItems = [];
+let poTotal = 0;
+let poOffset = 0;
+let poListSeq = 0;
+const poMsg = (text, cls) => showText($("#po-msg"), text, cls);
+// Kepala Toko selalu cabangnya (server yang membatasi); Owner boleh menyaring cabang, kosong = semua.
+const poBranchFilter = () => (isOwner() ? Number($("#po-branch-filter").value) || 0 : 0);
+
+function renderPurchases() {
+  const body = $("#po-body");
+  body.replaceChildren();
+  for (const po of poItems) {
+    tableRow(body, (cell) => {
+      cell(po.number);
+      cell(po.supplier_name);
+      cell(formatDateTime(po.created_at));
+      cell(formatRupiah(po.total));
+      cell("").append(el("span", `badge ${purchaseStatusClass(po.status)}`.trim(), purchaseStatusLabel(po.status)));
+      const actions = cell("");
+      actions.className = "space-x-1";
+      actions.append(rowAction("poAction", "Rincian", "detail", po.id));
+      if (canReceivePurchase(po, getRole(), myBranchId())) actions.append(rowAction("poAction", "Terima barang", "receive", po.id));
+      if (canSendPurchase(po)) actions.append(rowAction("poAction", "Kirim", "send", po.id));
+      if (canCancelPurchase(po)) actions.append(rowAction("poAction", "Batalkan", "cancel", po.id, "btn-danger"));
+    });
+  }
+  if (!poItems.length) emptyRow(body, 6, "Belum ada PO.");
+  $("#po-range").textContent = rangeText(poOffset, poItems.length, poTotal, "PO");
+  $("#po-prev").disabled = poOffset === 0;
+  $("#po-next").disabled = poOffset + poItems.length >= poTotal;
+}
+
+async function loadPurchases() {
+  const seq = ++poListSeq;
+  const token = api.session()?.token;
+  try {
+    const r = await api.listPurchases(purchaseQuery({ status: $("#po-status").value, branchId: poBranchFilter(), offset: poOffset }));
+    if (seq !== poListSeq || api.session()?.token !== token || currentId() !== "pembelian") return;
+    const last = lastPageStart(r.total, PURCHASE_PAGE_SIZE);
+    if (!r.items.length && last < poOffset) {
+      poOffset = last;
+      return loadPurchases();
+    }
+    poItems = r.items;
+    poTotal = r.total;
+    renderPurchases();
+  } catch (ex) {
+    if (seq === poListSeq && ex.status !== 401) poMsg(stockError(ex), "text-red-600");
+  }
+}
+
+async function openPurchases() {
+  poItems = [];
+  poTotal = poOffset = 0;
+  $("#po-status").value = "";
+  $("#po-detail").classList.add("hidden");
+  poMsg("");
+  renderPurchases();
+  $("#po-next").disabled = true; // belum dimuat
+  if (isOwner() && !(await fillBranchSelect($("#po-branch-filter"), "pembelian", true, (t) => poMsg(t, "text-red-600")))) return;
+  if (currentId() === "pembelian") loadPurchases();
+}
+
+function pagePurchases(step) {
+  poOffset = Math.max(0, poOffset + step * PURCHASE_PAGE_SIZE);
+  poMsg("");
+  loadPurchases();
+}
+
+async function showPurchaseDetail(po) {
+  const token = api.session()?.token;
+  const full = await api.getPurchase(po.id);
+  if (api.session()?.token !== token || currentId() !== "pembelian") return;
+  $("#po-detail-title").textContent = `${full.number} · ${full.supplier_name}`;
+  const body = $("#po-detail-body");
+  body.replaceChildren();
+  for (const it of full.items ?? []) {
+    tableRow(body, (cell) => {
+      cell(`${it.name} (${it.sku})`);
+      cell(formatNumber(it.quantity));
+      cell(formatNumber(it.received));
+      cell(formatRupiah(it.unit_cost));
+      cell(formatRupiah(it.line_total));
+    });
+  }
+  if (!full.items?.length) emptyRow(body, 5, "PO ini tidak punya barang.");
+  $("#po-detail").classList.remove("hidden");
+}
+
+async function purchaseAction(btn) {
+  const po = poItems.find((p) => p.id === Number(btn.dataset.rowId));
+  if (!po) return;
+  const action = btn.dataset.poAction;
+  if (action === "receive") {
+    pendingReceivePo = po.id;
+    return go("penerimaan-barang");
+  }
+  poMsg("");
+  if (action === "cancel" && !confirm(`Batalkan ${po.number}? PO yang dibatalkan tidak bisa dipakai lagi.`)) return;
+  btn.disabled = true;
+  try {
+    if (action === "detail") return await showPurchaseDetail(po);
+    if (action === "send") {
+      await api.sendPurchase(po.id);
+      poMsg(`${po.number} berstatus dipesan.`, "text-green-700");
+    } else if (action === "cancel") {
+      await api.cancelPurchase(po.id);
+      poMsg(`${po.number} dibatalkan.`, "text-green-700");
+    }
+    if (currentId() === "pembelian") loadPurchases();
+  } catch (ex) {
+    if (ex.status !== 401) poMsg(stockError(ex), "text-red-600");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// -- Buat PO --
+
+let poLines = []; // [{ productId, sku, name, quantity, unitCost }] (string dari formulir)
+let poFound = []; // hasil pencarian produk yang belum dipilih
+let poFormSeq = 0; // pemuatan supplier
+let poSearchSeq = 0; // pencarian barang
+let poSaving = false;
+const poError = (text) => showText($("#po-error"), text, "text-red-600");
+const poSearchMsg = (text, cls) => showText($("#po-search-msg"), text, cls);
+
+function renderPoTotal() {
+  $("#po-total").textContent = formatRupiah(purchaseLinesTotal(poLines));
+}
+
+function renderPoLines() {
+  const body = $("#po-lines");
+  body.replaceChildren();
+  for (const l of poLines) {
+    tableRow(body, (cell) => {
+      cell(`${l.name} (${l.sku})`);
+      cell("").append(lineInput(l, "quantity", "Jumlah pesan", "!w-24", "po"));
+      cell("").append(lineInput(l, "unitCost", "Harga beli", "!w-32", "po"));
+      cell(lineSubtotalText(l)).dataset.poSubtotal = String(l.productId);
+      cell("").append(rowAction("poLineAction", "Hapus", "remove", l.productId, "btn-danger"));
+    });
+  }
+  if (!poLines.length) emptyRow(body, 5, "Belum ada barang. Cari atau scan barang di atas.");
+  renderPoTotal();
+}
+
+function renderPoResults() {
+  const list = $("#po-results");
+  list.replaceChildren();
+  for (const p of poFound) {
+    const li = el("li", "py-2 flex items-center justify-between gap-2");
+    li.append(el("span", "", `${p.name} (${p.sku})`), rowAction("poLineAction", "Tambah", "add", p.id));
+    list.append(li);
+  }
+  list.classList.toggle("hidden", !poFound.length);
+}
+
+function addPoProduct(product) {
+  poLines = addReceiptLine(poLines, product);
+  poFound = [];
+  poError("");
+  renderPoResults();
+  renderPoLines();
+  $(`[data-po-id="${product.id}"][data-po-field="quantity"]`)?.focus();
+}
+
+async function loadPoSuppliers(seq) {
+  const token = api.session()?.token;
+  const select = $("#po-supplier");
+  try {
+    const r = await api.listSuppliers({ limit: 200 });
+    if (seq !== poFormSeq || api.session()?.token !== token || currentId() !== "buat-po") return;
+    const list = activeSuppliers(r.items);
+    select.replaceChildren(new Option(list.length ? "— Pilih supplier —" : "Belum ada supplier aktif", ""), ...list.map((s) => new Option(s.name, String(s.id))));
+    if (r.total > r.items.length) poError(`Hanya ${r.items.length} dari ${r.total} supplier yang dimuat; nonaktifkan supplier yang tidak dipakai.`);
+  } catch (ex) {
+    if (seq === poFormSeq && ex.status !== 401) poError(`Daftar supplier gagal dimuat. ${stockError(ex)}`);
+  }
+}
+
+function openPurchaseForm() {
+  poLines = [];
+  poFound = [];
+  const seq = ++poFormSeq;
+  poSearchSeq++;
+  $("#po-q").value = "";
+  poError("");
+  poSearchMsg("");
+  $("#po-supplier").replaceChildren(new Option("— Pilih supplier —", ""));
+  $("#po-done").classList.add("hidden");
+  $("#po-panel").classList.remove("hidden");
+  renderPoResults();
+  renderPoLines();
+  if (!isOwner() && !myBranchId()) return poError("Akun Anda belum terikat ke cabang, jadi PO belum bisa dibuat.");
+  loadPoSuppliers(seq);
+  if (isOwner()) fillBranchSelect($("#po-branch"), "buat-po", false, poError);
+  $("#po-q").focus();
+}
+
+async function searchPoProducts(e) {
+  e.preventDefault();
+  const q = $("#po-q").value.trim();
+  poSearchMsg("");
+  if (!q) return;
+  const seq = ++poSearchSeq;
+  const token = api.session()?.token;
+  try {
+    const r = await api.listProducts({ q, limit: 10 });
+    if (seq !== poSearchSeq || api.session()?.token !== token || currentId() !== "buat-po") return;
+    // Hasil scan (barcode/SKU persis) langsung masuk ke daftar PO.
+    const exact = r.items.filter((p) => p.barcode === q || p.sku === q.toUpperCase());
+    if (exact.length === 1) {
+      $("#po-q").value = "";
+      return addPoProduct(exact[0]);
+    }
+    poFound = r.items;
+    renderPoResults();
+    if (!r.items.length) poSearchMsg("Barang tidak ditemukan.", "text-red-600");
+  } catch (ex) {
+    if (seq === poSearchSeq && ex.status !== 401) poSearchMsg(stockError(ex), "text-red-600");
+  }
+}
+
+function poLineAction(btn) {
+  const id = Number(btn.dataset.rowId);
+  if (btn.dataset.poLineAction === "remove") {
+    poLines = poLines.filter((l) => l.productId !== id);
+    return renderPoLines();
+  }
+  const product = poFound.find((p) => p.id === id);
+  if (product) addPoProduct(product);
+}
+
+async function submitPurchase(send) {
+  if (poSaving) return;
+  const ctx = { supplierId: $("#po-supplier").value, branchId: $("#po-branch").value, needsBranch: isOwner(), send };
+  const errors = validatePurchase(ctx, poLines);
+  if (errors.length) return poError(errors.join(" "));
+  poError("");
+  const token = api.session()?.token;
+  const stale = () => api.session()?.token !== token || currentId() !== "buat-po";
+  const count = poLines.length;
+  const buttons = [$("#po-draft"), $("#po-send")];
+  poSaving = true;
+  buttons.forEach((b) => (b.disabled = true));
+  try {
+    const po = await api.createPurchase(purchasePayload(ctx, poLines));
+    if (stale()) return;
+    poLines = [];
+    poFound = [];
+    renderPoResults();
+    renderPoLines();
+    $("#po-done-msg").textContent =
+      `PO ${po.number} tersimpan (${purchaseStatusLabel(po.status).toLowerCase()}): ${count} barang senilai ${formatRupiah(po.total)}.`;
+    $("#po-done").classList.remove("hidden");
+    $("#po-panel").classList.add("hidden");
+  } catch (ex) {
+    if (ex.status === 401 || stale()) return;
+    // Galat jaringan: PO bisa saja sudah tercatat, jadi jangan diulang sebelum daftar PO diperiksa.
+    const hint = ex instanceof ApiError ? "" : " PO mungkin sudah tersimpan; periksa daftar PO sebelum mengulang.";
+    poError(stockError(ex) + hint);
+  } finally {
+    poSaving = false;
+    buttons.forEach((b) => (b.disabled = false));
+  }
+}
+
 // Isian jumlah/harga diperbarui di tempat (tanpa render ulang) agar fokus ketikan tidak hilang.
 document.addEventListener("input", (e) => {
+  const poField = e.target.closest?.("[data-po-field]");
+  if (poField) {
+    const id = Number(poField.dataset.poId);
+    poLines = updateReceiptLine(poLines, id, { [poField.dataset.poField]: poField.value });
+    const l = poLines.find((x) => x.productId === id);
+    const cell = $(`[data-po-subtotal="${id}"]`);
+    if (l && cell) cell.textContent = lineSubtotalText(l);
+    return renderPoTotal();
+  }
   const tline = e.target.closest?.("[data-transfer-line]");
   if (tline) {
     transferLines = updateTransferLine(transferLines, Number(tline.dataset.transferLine), { quantity: tline.value });
@@ -2193,6 +2741,22 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#stock-next")) return pageStock(1);
   if (e.target.closest("#opname-prev")) return pageOpname(-1);
   if (e.target.closest("#opname-next")) return pageOpname(1);
+  if (e.target.closest("#supplier-add")) return openSupplierForm(null);
+  if (e.target.closest("#supplier-cancel")) return closeSupplierForm();
+  if (e.target.closest("#supplier-prev")) return pageSuppliers(-1);
+  if (e.target.closest("#supplier-next")) return pageSuppliers(1);
+  const supplierBtn = e.target.closest("[data-supplier-action]");
+  if (supplierBtn) return supplierAction(supplierBtn);
+  if (e.target.closest("#po-prev")) return pagePurchases(-1);
+  if (e.target.closest("#po-next")) return pagePurchases(1);
+  if (e.target.closest("#po-detail-close")) return $("#po-detail").classList.add("hidden");
+  const poBtn = e.target.closest("[data-po-action]");
+  if (poBtn) return purchaseAction(poBtn);
+  if (e.target.closest("#po-again")) return openPurchaseForm();
+  if (e.target.closest("#po-draft")) return submitPurchase(false);
+  if (e.target.closest("#po-send")) return submitPurchase(true);
+  const poLineBtn = e.target.closest("[data-po-line-action]");
+  if (poLineBtn) return poLineAction(poLineBtn);
   if (e.target.closest("#receipt-again")) return openReceipt();
   if (e.target.closest("#transfer-again")) return openTransfer();
   const transferBtn = e.target.closest("[data-transfer-action]");
@@ -2259,6 +2823,7 @@ const REAL_FORMS = {
   "stock-search": searchStock, "receipt-search": searchReceiptProducts, "receipt-form": submitReceipt,
   "opname-search": searchOpname, "opname-form": submitOpname,
   "transfer-search": searchTransferItems, "transfer-form": submitTransfer,
+  "supplier-search": searchSuppliers, "supplier-form": saveSupplier, "po-search": searchPoProducts,
 };
 document.addEventListener("submit", (e) => {
   const handler = REAL_FORMS[e.target.id];
@@ -2284,6 +2849,14 @@ $("#stock-low").addEventListener("change", () => {
   stockMsg("");
   loadStock();
 });
+$("#receipt-po").addEventListener("change", chooseReceivePo);
+for (const id of ["#po-status", "#po-branch-filter"]) {
+  $(id).addEventListener("change", () => {
+    poOffset = 0;
+    poMsg("");
+    loadPurchases();
+  });
+}
 $("#stock-branch").addEventListener("change", () => {
   stockOffset = 0;
   stockMsg("");

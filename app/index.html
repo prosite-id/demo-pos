@@ -314,6 +314,11 @@
     <div class="flex gap-2"><button id="receipt-again" type="button" class="btn">Terima Barang Lagi</button><button data-go="stok" type="button" class="btn btn-primary flex-1">Lihat Stok</button></div>
   </div>
   <div id="receipt-panel" class="space-y-4">
+    <div class="card max-w-xl">
+      <label class="lbl" for="receipt-po">Dari PO (opsional)</label>
+      <select id="receipt-po" class="inp"><option value="">— Tanpa PO (penerimaan langsung) —</option></select>
+      <p id="receipt-po-msg" class="text-xs mt-1 text-slate-500 hidden" role="status"></p>
+    </div>
     <form id="receipt-search" class="card flex flex-col sm:flex-row gap-2" role="search" novalidate>
       <input id="receipt-q" name="q" class="inp" placeholder="Cari / scan barang (nama, SKU, barcode)…" aria-label="Cari barang yang diterima" autocomplete="off" />
       <button type="submit" class="btn shrink-0">Cari</button>
@@ -399,37 +404,91 @@
 
 <!-- 14 PEMBELIAN -->
 <section data-screen="pembelian" class="screen hidden">
-  <header><p class="screen-tag">Layar 14 · Kepala Toko / Owner</p><h2>Pembelian ke Supplier</h2><p>Daftar PO sederhana dan statusnya.</p></header>
-  <div class="flex flex-wrap gap-2 mb-3"><button data-go="buat-po" class="btn btn-primary">Buat PO</button><button data-go="supplier" class="btn">Supplier</button></div>
+  <header><p class="screen-tag">Layar 14 · Kepala Toko / Owner</p><h2>Pembelian ke Supplier</h2><p>Daftar PO dan statusnya. Penerimaan barang dari PO menambah stok dan memperbarui harga beli.</p></header>
+  <div class="flex flex-wrap items-center gap-2 mb-3">
+    <button data-go="buat-po" class="btn btn-primary">Buat PO</button><button data-go="supplier" class="btn">Supplier</button>
+    <label class="sr-only" for="po-status">Status PO</label>
+    <select id="po-status" class="inp !w-auto"><option value="">Semua status</option><option value="draf">Draf</option><option value="dipesan">Dipesan</option><option value="diterima">Diterima</option><option value="dibatalkan">Dibatalkan</option></select>
+    <label class="sr-only" for="po-branch-filter">Cabang</label>
+    <select id="po-branch-filter" data-only="owner" class="inp !w-auto hidden"></select>
+  </div>
+  <p id="po-msg" class="text-sm font-semibold mb-2 hidden" role="status"></p>
   <div class="card overflow-x-auto"><table class="tbl">
-    <thead><tr><th>No. PO</th><th>Supplier</th><th>Tanggal</th><th>Total</th><th>Status</th><th></th></tr></thead>
-    <tbody>
-      <tr><td>PO-0017</td><td>PT Sumber Pangan</td><td>20 Des 2026</td><td>Rp 2.288.000</td><td><span class="badge b-warn">Dipesan</span></td><td><button data-go="penerimaan-barang" class="btn !py-1 !px-2 text-xs">Terima barang</button></td></tr>
-      <tr><td>PO-0016</td><td>CV Minuman Jaya</td><td>15 Des 2026</td><td>Rp 1.140.000</td><td><span class="badge b-ok">Diterima</span></td><td></td></tr>
-    </tbody>
+    <thead><tr><th>No. PO</th><th>Supplier</th><th>Tanggal</th><th>Total</th><th>Status</th><th>Aksi</th></tr></thead>
+    <tbody id="po-body"></tbody>
   </table></div>
+  <div class="flex items-center justify-between gap-2 mt-3">
+    <p id="po-range" class="text-xs text-slate-500"></p>
+    <div class="flex gap-2"><button id="po-prev" type="button" class="btn !py-1.5 text-xs">Sebelumnya</button><button id="po-next" type="button" class="btn !py-1.5 text-xs">Berikutnya</button></div>
+  </div>
+  <div id="po-detail" class="card space-y-2 mt-4 hidden">
+    <div class="flex items-center justify-between gap-2"><h3 id="po-detail-title" class="font-extrabold text-sm"></h3><button id="po-detail-close" type="button" class="btn !py-1 !px-2 text-xs">Tutup</button></div>
+    <div class="overflow-x-auto"><table class="tbl">
+      <thead><tr><th>Barang</th><th>Dipesan</th><th>Diterima</th><th>Harga beli</th><th>Subtotal</th></tr></thead>
+      <tbody id="po-detail-body"></tbody>
+    </table></div>
+  </div>
 </section>
 
 <!-- 15 BUAT PO -->
 <section data-screen="buat-po" class="screen hidden max-w-3xl">
-  <header><p class="screen-tag">Layar 15 · Kepala Toko / Owner</p><h2>Buat PO</h2><p>Barang di bawah minimum diusulkan otomatis.</p></header>
-  <form class="card space-y-4">
-    <div><label class="lbl" for="po-supplier">Supplier</label><select id="po-supplier" class="inp"><option>PT Sumber Pangan</option><option>CV Minuman Jaya</option></select></div>
-    <div class="overflow-x-auto"><table class="tbl">
-      <thead><tr><th>Barang</th><th>Stok</th><th>Jumlah pesan</th><th>Harga beli terakhir</th></tr></thead>
-      <tbody><tr><td>Beras 5kg</td><td>6</td><td><input class="inp !w-20" value="30" aria-label="Jumlah pesan Beras" /></td><td>Rp 62.000</td></tr></tbody>
-    </table></div>
-    <div class="flex gap-2"><button data-go="pembelian" type="button" class="btn">Simpan Draf</button><button data-go="pembelian" class="btn btn-primary flex-1">Kirim PO</button></div>
-  </form>
+  <header><p class="screen-tag">Layar 15 · Kepala Toko / Owner</p><h2>Buat PO</h2><p>Simpan sebagai draf atau langsung kirim (berstatus dipesan).</p></header>
+  <div id="po-done" class="card space-y-3 hidden" role="status">
+    <p id="po-done-msg" class="font-bold text-green-700"></p>
+    <div class="flex gap-2"><button id="po-again" type="button" class="btn">Buat PO Lagi</button><button data-go="pembelian" type="button" class="btn btn-primary flex-1">Lihat Daftar PO</button></div>
+  </div>
+  <div id="po-panel" class="space-y-4">
+    <form id="po-search" class="card flex flex-col sm:flex-row gap-2" role="search" novalidate>
+      <input id="po-q" name="q" class="inp" placeholder="Cari / scan barang (nama, SKU, barcode)…" aria-label="Cari barang yang dipesan" autocomplete="off" />
+      <button type="submit" class="btn shrink-0">Cari</button>
+    </form>
+    <p id="po-search-msg" class="text-sm font-semibold hidden" role="status"></p>
+    <ul id="po-results" class="card text-sm divide-y divide-slate-100 hidden"></ul>
+    <form id="po-form" class="card space-y-4" novalidate>
+      <div class="grid sm:grid-cols-2 gap-3">
+        <div><label class="lbl" for="po-supplier">Supplier</label><select id="po-supplier" class="inp"></select></div>
+        <div data-only="owner" class="hidden"><label class="lbl" for="po-branch">Cabang</label><select id="po-branch" class="inp"></select></div>
+      </div>
+      <div class="overflow-x-auto"><table class="tbl">
+        <thead><tr><th>Barang</th><th>Jumlah pesan</th><th>Harga beli (Rp)</th><th>Subtotal</th><th>Aksi</th></tr></thead>
+        <tbody id="po-lines"></tbody>
+      </table></div>
+      <p class="text-sm font-bold">Total: <span id="po-total">Rp 0</span></p>
+      <p id="po-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+      <div class="flex gap-2"><button data-go="pembelian" type="button" class="btn">Batal</button><button id="po-draft" type="button" class="btn">Simpan Draf</button><button id="po-send" type="button" class="btn btn-primary flex-1">Kirim PO</button></div>
+    </form>
+  </div>
 </section>
 
 <!-- 16 SUPPLIER -->
-<section data-screen="supplier" class="screen hidden">
-  <header><p class="screen-tag">Layar 16 · Kepala Toko / Owner</p><h2>Supplier</h2><p>Data pemasok untuk PO.</p></header>
-  <div class="grid sm:grid-cols-2 gap-3">
-    <div class="card"><p class="font-bold">PT Sumber Pangan</p><p class="text-xs text-slate-500">0812-0000-1111 · Tempo 14 hari</p><p class="text-xs mt-2">Beras, minyak, gula</p></div>
-    <div class="card"><p class="font-bold">CV Minuman Jaya</p><p class="text-xs text-slate-500">0813-0000-2222 · Tunai</p><p class="text-xs mt-2">Minuman kemasan</p></div>
+<section data-screen="supplier" class="screen hidden max-w-4xl">
+  <header><p class="screen-tag">Layar 16 · Kepala Toko / Owner</p><h2>Supplier</h2><p>Data pemasok untuk PO. Supplier nonaktif tidak bisa dipilih di PO baru; riwayat PO tetap tersimpan.</p></header>
+  <div class="flex flex-wrap gap-2 mb-3">
+    <form id="supplier-search" class="flex gap-2 flex-1" role="search" novalidate>
+      <input id="supplier-q" name="q" class="inp" placeholder="Cari nama supplier…" aria-label="Cari supplier" autocomplete="off" />
+      <button type="submit" class="btn shrink-0">Cari</button>
+    </form>
+    <button id="supplier-add" type="button" class="btn btn-primary">Tambah Supplier</button>
   </div>
+  <p id="supplier-msg" class="text-sm font-semibold mb-2 hidden" role="status"></p>
+  <div class="card overflow-x-auto"><table class="tbl">
+    <thead><tr><th>Nama</th><th>Telepon</th><th>Alamat</th><th>Status</th><th>Aksi</th></tr></thead>
+    <tbody id="supplier-body"></tbody>
+  </table></div>
+  <div class="flex items-center justify-between gap-2 mt-3">
+    <p id="supplier-range" class="text-xs text-slate-500"></p>
+    <div class="flex gap-2"><button id="supplier-prev" type="button" class="btn !py-1.5 text-xs">Sebelumnya</button><button id="supplier-next" type="button" class="btn !py-1.5 text-xs">Berikutnya</button></div>
+  </div>
+  <form id="supplier-form" class="card hidden space-y-3 mt-4" novalidate>
+    <h3 id="supplier-form-title" class="font-extrabold text-sm">Tambah supplier</h3>
+    <div class="grid sm:grid-cols-2 gap-3">
+      <div><label class="lbl" for="supplier-name">Nama supplier</label><input id="supplier-name" name="name" class="inp" autocomplete="off" maxlength="200" /></div>
+      <div><label class="lbl" for="supplier-phone">Telepon</label><input id="supplier-phone" name="phone" class="inp" inputmode="tel" autocomplete="off" maxlength="30" /></div>
+      <div class="sm:col-span-2"><label class="lbl" for="supplier-address">Alamat</label><input id="supplier-address" name="address" class="inp" autocomplete="off" maxlength="500" /></div>
+    </div>
+    <p id="supplier-form-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+    <div class="flex gap-2"><button id="supplier-cancel" type="button" class="btn">Batal</button><button id="supplier-save" type="submit" class="btn btn-primary flex-1">Simpan Supplier</button></div>
+  </form>
   <button data-go="pembelian" class="btn mt-4">Kembali ke Pembelian</button>
 </section>
 
