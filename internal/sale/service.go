@@ -3,13 +3,16 @@ package sale
 import (
 	"sort"
 	"strings"
+
+	"app/internal/auth"
 )
 
 const (
-	maxItems     = 200
-	maxQuantity  = 10_000
-	maxAmount    = 1_000_000_000_000_000 // batas total/nominal (rupiah); jauh di atas harga wajar, mencegah luapan
-	maxRefLength = 100
+	maxItems        = 200
+	maxQuantity     = 10_000
+	maxAmount       = 1_000_000_000_000_000 // batas total/nominal (rupiah); jauh di atas harga wajar, mencegah luapan
+	maxRefLength    = 100
+	maxReasonLength = 500 // sama dengan CHECK void_refund.alasan
 )
 
 // Metode pembayaran fase 1. Kartu/QRIS lewat EDC dicatat manual (nominal + nomor referensi).
@@ -53,6 +56,13 @@ type PayInput struct {
 	Payments []PaymentInput `json:"payments"`
 }
 
+// ReverseInput adalah permintaan void/refund: token dari POST /api/auth/supervisor-approval (sekali pakai,
+// terikat pada kasir, aksi, dan transaksi) beserta alasan untuk jejak audit.
+type ReverseInput struct {
+	ApprovalToken string `json:"approval_token"`
+	Reason        string `json:"reason"`
+}
+
 // Line adalah baris keranjang tervalidasi (produk unik).
 type Line struct{ ProductID, Quantity int64 }
 
@@ -92,7 +102,37 @@ func (s *Service) Pay(id, cashierID int64, in PayInput) (Sale, error) {
 	return s.store.Pay(id, cashierID, pays)
 }
 
-func (s *Service) Sale(id int64) (Sale, error)            { return s.store.Sale(id) }
+// Reverse me-void atau me-refund transaksi selesai milik kasir (action = auth.ActionVoid/ActionRefund).
+// approve menghabiskan token persetujuan supervisor dan mengembalikan ID supervisor; ia dipanggil setelah
+// transaksi lolos pemeriksaan agar token tidak terbuang untuk transaksi yang memang tidak bisa dibatalkan.
+func (s *Service) Reverse(id, cashierID int64, action string, in ReverseInput, approve func() (int64, error)) (Sale, error) {
+	var status string
+	switch action {
+	case auth.ActionVoid:
+		status = StatusVoid
+	case auth.ActionRefund:
+		status = StatusRefund
+	default:
+		return Sale{}, ValidationError("action harus void atau refund")
+	}
+	reason := strings.TrimSpace(in.Reason)
+	if reason == "" || len([]rune(reason)) > maxReasonLength {
+		return Sale{}, ValidationError("reason wajib diisi, maksimal 500 karakter")
+	}
+	if strings.TrimSpace(in.ApprovalToken) == "" {
+		return Sale{}, ValidationError("approval_token wajib diisi")
+	}
+	if err := s.store.Reversible(id, cashierID); err != nil {
+		return Sale{}, err
+	}
+	supervisorID, err := approve()
+	if err != nil {
+		return Sale{}, err
+	}
+	return s.store.Reverse(id, cashierID, status, reason, supervisorID)
+}
+
+func (s *Service) Sale(id int64) (Sale, error)           { return s.store.Sale(id) }
 func (s *Service) Held(cashierID int64) ([]Sale, error)   { return s.store.Held(cashierID) }
 func (s *Service) List(f ListFilter) ([]Sale, int, error) { return s.store.List(f) }
 

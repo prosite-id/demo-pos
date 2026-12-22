@@ -60,6 +60,12 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/users/{id}/unlock", userMgmt(h.unlock))
 }
 
+// ConsumeApproval menghabiskan token persetujuan supervisor (sekali pakai) untuk endpoint void/refund
+// di paket lain; mengembalikan supervisor yang menyetujui.
+func (h *Handler) ConsumeApproval(token string, requester User, action string, transaksiID int64) (User, error) {
+	return h.svc.ConsumeApproval(token, requester, action, transaksiID)
+}
+
 // Authenticated menolak (401) permintaan tanpa token akses sah, lalu memasang pengguna ke context.
 func (h *Handler) Authenticated(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
