@@ -37,8 +37,8 @@ func TestMigrateIdempoten(t *testing.T) {
 	if err := conn.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 2 {
-		t.Fatalf("schema_migrations berisi %d baris, diharapkan 2", n)
+	if n != 3 {
+		t.Fatalf("schema_migrations berisi %d baris, diharapkan 3", n)
 	}
 }
 
@@ -48,6 +48,7 @@ func TestTabelUtamaAda(t *testing.T) {
 		"cabang", "pengguna", "produk", "stok", "mutasi_stok", "supplier", "pembelian",
 		"pembelian_item", "shift", "transaksi", "transaksi_item", "pembayaran",
 		"void_refund", "stok_opname", "transfer_stok", "promo",
+		"mesin_kasir",
 	} {
 		var n int
 		if err := conn.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, tbl).Scan(&n); err != nil || n != 1 {
