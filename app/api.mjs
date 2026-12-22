@@ -187,6 +187,20 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     // Kepala Toko saja; cabang asal selalu cabang pengguna. Stok langsung berpindah (tidak ada status "dikirim").
     // items: [{ product_id, quantity }]; jawabannya transfer lengkap dengan nomor dan itemnya.
     createTransfer: (body) => request("POST", "/api/stock/transfers", { body }),
+    // Supplier dan PO: Kepala Toko (cabangnya) dan Owner. Daftar PO: { items, total } tanpa rincian barang;
+    // rincian (items dengan jumlah diterima) dari getPurchase. Daftar supplier: { items, total }.
+    listSuppliers: ({ q, limit, offset } = {}) => request("GET", "/api/suppliers" + queryString({ q, limit, offset })),
+    createSupplier: (s) => request("POST", "/api/suppliers", { body: s }),
+    updateSupplier: (id, patch) => request("PATCH", `/api/suppliers/${encodeURIComponent(id)}`, { body: patch }),
+    listPurchases: ({ status, branch_id, limit, offset } = {}) =>
+      request("GET", "/api/purchases" + queryString({ status, branch_id, limit, offset })),
+    getPurchase: (id) => request("GET", `/api/purchases/${encodeURIComponent(id)}`),
+    // items: [{ product_id, quantity, unit_cost }]; send true = langsung dipesan; branch_id hanya untuk Owner.
+    createPurchase: (body) => request("POST", "/api/purchases", { body }),
+    sendPurchase: (id) => request("POST", `/api/purchases/${encodeURIComponent(id)}/send`),
+    cancelPurchase: (id) => request("POST", `/api/purchases/${encodeURIComponent(id)}/cancel`),
+    // Kepala Toko saja, PO cabangnya, status dipesan; boleh sebagian. Jawabannya penerimaan (nomor, total).
+    receivePurchase: (id, body) => request("POST", `/api/purchases/${encodeURIComponent(id)}/receipts`, { body }),
     setMinimum: (branchId, productId, minimum) =>
       request("PUT", branchPath(branchId, `/stock/${encodeURIComponent(productId)}/minimum`), { body: { minimum } }),
   };
