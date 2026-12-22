@@ -50,6 +50,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("GET /api/auth/me", h.Authenticated(http.HandlerFunc(h.me)))
 	mux.Handle("POST /api/auth/password", h.Authenticated(http.HandlerFunc(h.changePassword)))
 	mux.Handle("POST /api/auth/supervisor-approval", h.Require(PermVoidRequest, http.HandlerFunc(h.approve)))
+	mux.Handle("POST /api/auth/unlock-ip", userMgmt(h.unlockIP))
 	mux.Handle("GET /api/users", userMgmt(h.listUsers))
 	mux.Handle("POST /api/users", userMgmt(h.createUser))
 	mux.Handle("PATCH /api/users/{id}", userMgmt(h.updateUser))
@@ -88,10 +89,21 @@ func (h *Handler) Require(perm Permission, next http.Handler) http.Handler {
 	}))
 }
 
-func clientIP(r *http.Request) string {
+// clientIP menentukan IP klien untuk pembatasan percobaan: alamat koneksi, atau (bila dikonfigurasi lewat
+// SetClientIPHeader) nilai header dari reverse proxy tepercaya. Header yang bukan IP sah diabaikan.
+func (h *Handler) clientIP(r *http.Request) string {
+	if name := h.svc.ipHeader; name != "" {
+		parts := strings.Split(r.Header.Get(name), ",")
+		if ip := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); ip != nil {
+			return ip.String()
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String()
 	}
 	return host
 }
@@ -104,7 +116,7 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	tok, exp, u, err := h.svc.Login(in.Username, in.Password, clientIP(r))
+	tok, exp, u, err := h.svc.Login(in.Username, in.Password, h.clientIP(r))
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -251,6 +263,22 @@ func (h *Handler) unlock(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handler) unlockIP(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		IP string `json:"ip"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	ip := net.ParseIP(strings.TrimSpace(in.IP))
+	if ip == nil {
+		writeError(w, http.StatusBadRequest, "ip tidak valid")
+		return
+	}
+	h.svc.UnlockIP(ip.String())
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -273,13 +301,15 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 
 func writeServiceError(w http.ResponseWriter, err error) {
 	var ve ValidationError
+	var le *LockedError
 	switch {
 	case errors.As(err, &ve):
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, ErrInvalidCredentials):
 		writeError(w, http.StatusUnauthorized, err.Error())
-	case errors.Is(err, ErrLocked):
-		w.Header().Set("Retry-After", "300")
+	case errors.As(err, &le):
+		secs := int64((le.RetryAfter + time.Second - 1) / time.Second)
+		w.Header().Set("Retry-After", strconv.FormatInt(max(secs, 1), 10))
 		writeError(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, ErrUsernameTaken), errors.Is(err, ErrLastOwner):
 		writeError(w, http.StatusConflict, err.Error())

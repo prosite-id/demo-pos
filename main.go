@@ -57,6 +57,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("konfigurasi auth: %v", err)
 	}
+	svc.SetClientIPHeader(os.Getenv("AUTH_CLIENT_IP_HEADER"))
 	if name, pass := os.Getenv("AUTH_OWNER_USERNAME"), os.Getenv("AUTH_OWNER_PASSWORD"); name != "" {
 		if err := svc.EnsureOwner(name, pass); err != nil {
 			log.Fatalf("buat akun owner awal: %v", err)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -452,6 +453,9 @@ func TestLoginLockoutEscalatesAndOwnerCanUnlock(t *testing.T) {
 	fails()
 	e.now = e.now.Add(baseLockout + time.Second)
 	fails() // kunci kedua = 2x lebih lama
+	if rec := e.do("POST", "/api/auth/login", "", good); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "600" {
+		t.Fatalf("Retry-After harus sesuai kunci eskalatif: %d %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
 	e.now = e.now.Add(baseLockout + time.Second)
 	if rec := e.do("POST", "/api/auth/login", "", good); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("kunci kedua harus lebih lama dari 5 menit: %d", rec.Code)
@@ -471,38 +475,127 @@ func TestLoginLockoutEscalatesAndOwnerCanUnlock(t *testing.T) {
 	}
 }
 
-func TestIPLockoutAgainstUsernameSpraying(t *testing.T) {
-	e := newEnv(t)
-	for i := 0; i < maxIPFailures; i++ {
+func (e *env) spray(n int) {
+	for i := 0; i < n; i++ {
 		e.do("POST", "/api/auth/login", "", map[string]string{"username": "user" + strconv.Itoa(i), "password": "salah"})
 	}
-	if rec := e.do("POST", "/api/auth/login", "", map[string]string{"username": "kasir", "password": "kasir-pass-1"}); rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("IP penyemprot harus terkunci: %d", rec.Code)
+}
+
+func TestIPLockoutIsFlatAndLooser(t *testing.T) {
+	e := newEnv(t)
+	good := map[string]string{"username": "kasir", "password": "kasir-pass-1"}
+	// Salah ketik staf di toko ber-NAT jauh di bawah ambang IP tidak mengunci siapa pun.
+	e.spray(maxUserFailures * 3)
+	if rec := e.do("POST", "/api/auth/login", "", good); rec.Code != http.StatusOK {
+		t.Fatalf("di bawah ambang IP: %d", rec.Code)
 	}
+	// Login sukses mereset hitungan IP: 99 + sukses + 99 kegagalan tetap tidak terkunci.
+	e.spray(maxIPFailures - 1)
+	e.login("kasir", "kasir-pass-1")
+	e.spray(maxIPFailures - 1)
+	if rec := e.do("POST", "/api/auth/login", "", good); rec.Code != http.StatusOK {
+		t.Fatalf("hitungan IP harus direset oleh login sukses: %d", rec.Code)
+	}
+
+	// Penyemprot melewati ambang: IP terkunci 5 menit tetap (tidak eskalatif).
+	for round := 0; round < 2; round++ {
+		e.spray(maxIPFailures)
+		rec := e.do("POST", "/api/auth/login", "", good)
+		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != strconv.Itoa(int(baseLockout.Seconds())) {
+			t.Fatalf("putaran %d: %d Retry-After=%q", round, rec.Code, rec.Header().Get("Retry-After"))
+		}
+		e.now = e.now.Add(baseLockout + time.Second)
+	}
+	e.login("kasir", "kasir-pass-1")
 	e.ip = "198.51.100.7"
 	e.login("kasir", "kasir-pass-1")
+}
+
+func TestOwnerCanUnlockIP(t *testing.T) {
+	e := newEnv(t)
+	e.ip = "198.51.100.7"
+	owner := e.login("owner", "owner-pass-1")
+	e.ip = "192.0.2.1"
+	e.spray(maxIPFailures)
+	good := map[string]string{"username": "kasir", "password": "kasir-pass-1"}
+	if rec := e.do("POST", "/api/auth/login", "", good); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("harus terkunci: %d", rec.Code)
+	}
+	if rec := e.do("POST", "/api/auth/unlock-ip", owner, map[string]string{"ip": "bukan-ip"}); rec.Code != http.StatusBadRequest {
+		t.Errorf("ip tidak valid: %d", rec.Code)
+	}
+	if rec := e.do("POST", "/api/auth/unlock-ip", owner, map[string]string{"ip": "192.0.2.1"}); rec.Code != http.StatusNoContent {
+		t.Fatalf("unlock-ip: %d", rec.Code)
+	}
+	if rec := e.do("POST", "/api/auth/login", "", good); rec.Code != http.StatusOK {
+		t.Errorf("setelah unlock-ip: %d", rec.Code)
+	}
+	// Hanya Owner (hak user.manage) yang boleh.
+	kasirTok := e.login("kasir", "kasir-pass-1")
+	if rec := e.do("POST", "/api/auth/unlock-ip", kasirTok, map[string]string{"ip": "192.0.2.1"}); rec.Code != http.StatusForbidden {
+		t.Errorf("kasir unlock-ip: %d", rec.Code)
+	}
+}
+
+func TestClientIPHeaderPolicy(t *testing.T) {
+	e := newEnv(t)
+	e.ip = "10.0.0.1" // alamat reverse proxy
+	req := func(xff, user, pass string) int {
+		body, _ := json.Marshal(map[string]string{"username": user, "password": pass})
+		r := httptest.NewRequest("POST", "/api/auth/login", bytes.NewReader(body))
+		r.RemoteAddr = e.ip + ":4000"
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		rec := httptest.NewRecorder()
+		e.mux.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	// Tanpa konfigurasi header diabaikan (tidak bisa dipalsukan): semua klien berbagi IP proxy.
+	for i := 0; i < maxUserFailures; i++ {
+		req("203.0.113.9", "owner", "salah")
+	}
+	if code := req("203.0.113.10", "owner", "owner-pass-1"); code != http.StatusTooManyRequests {
+		t.Fatalf("header harus diabaikan bila tidak dikonfigurasi: %d", code)
+	}
+
+	// Dengan header tepercaya, tiap klien di balik proxy punya kunci sendiri (entri terakhir XFF dipakai).
+	e.svc.SetClientIPHeader("X-Forwarded-For")
+	for i := 0; i < maxUserFailures; i++ {
+		req("1.2.3.4, 203.0.113.9", "kepala", "salah")
+	}
+	if code := req("1.2.3.4, 203.0.113.9", "kepala", "kepala-pass-1"); code != http.StatusTooManyRequests {
+		t.Errorf("klien penyerang harus terkunci: %d", code)
+	}
+	if code := req("203.0.113.10", "kepala", "kepala-pass-1"); code != http.StatusOK {
+		t.Errorf("klien lain di balik proxy tidak boleh terdampak: %d", code)
+	}
+	// Header bukan IP sah -> kembali ke alamat koneksi.
+	if code := req("bukan-ip", "kasir", "kasir-pass-1"); code != http.StatusOK {
+		t.Errorf("header rusak: %d", code)
+	}
 }
 
 func TestLimiterBoundedAndSwept(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	l := newLimiter(func() time.Time { return now })
 
-	l.fail("login|terkunci|ip", 1)
-	if !l.locked("login|terkunci|ip") {
+	l.reserve("login|terkunci|ip", 1)
+	if l.remaining("login|terkunci|ip") <= 0 {
 		t.Fatal("harus terkunci")
 	}
 	for i := 0; i < maxLimitKeys+500; i++ {
-		l.fail("login|u"+strconv.Itoa(i)+"|ip", maxUserFailures)
+		l.reserve("login|u"+strconv.Itoa(i)+"|ip", maxUserFailures)
 	}
 	if len(l.m) > maxLimitKeys {
 		t.Fatalf("map tumbuh tanpa batas: %d", len(l.m))
 	}
-	if !l.locked("login|terkunci|ip") {
+	if l.remaining("login|terkunci|ip") <= 0 {
 		t.Fatal("entri terkunci tidak boleh diusir oleh kunci baru")
 	}
 
 	now = now.Add(forgetAfter + 2*time.Hour)
-	l.fail("login|baru|ip", maxUserFailures)
+	l.reserve("login|baru|ip", maxUserFailures)
 	if len(l.m) != 1 {
 		t.Fatalf("entri kedaluwarsa harus disapu, tersisa %d", len(l.m))
 	}
@@ -513,20 +606,125 @@ func TestLimiterConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	for g := 0; g < 8; g++ {
 		wg.Add(1)
-		go func(g int) {
+		go func() {
 			defer wg.Done()
 			for i := 0; i < 500; i++ {
 				key := "login|u" + strconv.Itoa(i%50) + "|ip"
-				l.fail(key, 3)
-				l.locked(key)
+				l.reserve(key, 3)
+				l.remaining(key)
+				l.failFlat("loginip|ip", 1000)
 				if i%97 == 0 {
 					l.reset(key)
 					l.clearUser("u1")
+					l.clearIP("ip")
 				}
 			}
-		}(g)
+		}()
 	}
 	wg.Wait()
+}
+
+// Permintaan paralel tidak boleh melewati batas percobaan: reservasi dicatat sebelum hashing.
+func TestLoginAttemptsReservedAtomically(t *testing.T) {
+	e := newEnv(t)
+	const workers = 30
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	verified, locked := 0, 0
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, _, err := e.svc.Login("kasir", "salah", "192.0.2.50")
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case errors.Is(err, ErrInvalidCredentials):
+				verified++
+			case errors.Is(err, ErrLocked):
+				locked++
+			}
+		}()
+	}
+	wg.Wait()
+	if verified != maxUserFailures || locked != workers-maxUserFailures {
+		t.Fatalf("diverifikasi %d (batas %d), ditolak kunci %d", verified, maxUserFailures, locked)
+	}
+}
+
+func TestPasswordRehashOnLogin(t *testing.T) {
+	e := newEnv(t)
+	old := pbkdf2Iterations
+	pbkdf2Iterations = 500
+	if _, err := e.svc.CreateUser(NewUser{Username: "lawas", Name: "Lama", Role: RoleKepalaToko, BranchID: e.cabA, Password: "sandi-lawas-1", PIN: "112233"}); err != nil {
+		t.Fatal(err)
+	}
+	pbkdf2Iterations = old
+	if !needsRehash(e.user("lawas").PasswordHash) || !needsRehash(e.user("lawas").PINHash) {
+		t.Fatal("hash lama harus ditandai perlu di-hash ulang")
+	}
+
+	tok := e.login("lawas", "sandi-lawas-1")
+	u := e.user("lawas")
+	if needsRehash(u.PasswordHash) || !checkSecret("sandi-lawas-1", u.PasswordHash) {
+		t.Fatal("kata sandi harus di-hash ulang dengan iterasi baru")
+	}
+	if rec := e.do("GET", "/api/auth/me", tok, nil); rec.Code != http.StatusOK {
+		t.Errorf("rehash tidak boleh mencabut token: %d", rec.Code)
+	}
+
+	kasir := e.login("kasir", "kasir-pass-1")
+	e.approvalToken(kasir, "lawas", "112233", "void", e.trxA)
+	if u := e.user("lawas"); needsRehash(u.PINHash) || !checkSecret("112233", u.PINHash) {
+		t.Fatal("PIN harus di-hash ulang setelah approval berhasil")
+	}
+}
+
+// Akun di cabang yang sudah ditutup harus tetap bisa dicabut aksesnya.
+func TestAccessRevocationWorksForClosedBranch(t *testing.T) {
+	e := newEnv(t)
+	owner := e.login("owner", "owner-pass-1")
+	kasir := e.user("kasir")
+	tok := e.login("kasir", "kasir-pass-1")
+	kasir2 := e.login("kasir2", "kasir2-pass-1")
+	e.insert(`UPDATE cabang SET aktif = 0 WHERE id = ?`, e.cabA)
+
+	if rec := e.do("POST", "/api/auth/logout", kasir2, nil); rec.Code != http.StatusNoContent {
+		t.Errorf("logout cabang nonaktif: %d", rec.Code)
+	}
+	tok2 := e.login("kasir2", "kasir2-pass-1")
+	if rec := e.do("POST", "/api/auth/password", tok2, map[string]string{"current_password": "kasir2-pass-1", "new_password": "sandi-baru-22"}); rec.Code != http.StatusNoContent {
+		t.Errorf("ganti sandi cabang nonaktif: %d", rec.Code)
+	}
+	if rec := e.do("POST", idPath(kasir.ID, "/credentials"), owner, map[string]string{"password": "reset-sandi-9"}); rec.Code != http.StatusNoContent {
+		t.Errorf("reset kredensial cabang nonaktif: %d", rec.Code)
+	}
+	if rec := e.do("POST", idPath(kasir.ID, "/deactivate"), owner, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("nonaktifkan cabang nonaktif: %d", rec.Code)
+	}
+	if rec := e.do("GET", "/api/auth/me", tok, nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("akun nonaktif harus tercabut: %d", rec.Code)
+	}
+	// Memindahkan pengguna KE cabang nonaktif tetap ditolak.
+	if rec := e.do("PATCH", idPath(e.user("kasir2").ID, ""), owner, map[string]any{"branch_id": e.cabB}); rec.Code != http.StatusOK {
+		t.Errorf("pindah ke cabang aktif: %d", rec.Code)
+	}
+	if rec := e.do("PATCH", idPath(e.user("kasir2").ID, ""), owner, map[string]any{"branch_id": e.cabA}); rec.Code != http.StatusBadRequest {
+		t.Errorf("pindah ke cabang nonaktif: %d", rec.Code)
+	}
+}
+
+func TestLockedApprovalSkipsDatabase(t *testing.T) {
+	e := newEnv(t)
+	kasir := e.login("kasir", "kasir-pass-1")
+	for i := 0; i < maxUserFailures; i++ {
+		e.approve(kasir, "kepala", "pin", "111111", "void", e.trxA)
+	}
+	// ID transaksi tidak ada: pemohon terkunci harus mendapat 429 (kunci diperiksa sebelum kueri), bukan 404.
+	rec := e.approve(kasir, "kepala", "pin", "123456", "void", 987654)
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Fatalf("harus 429 dengan Retry-After: %d", rec.Code)
+	}
 }
 
 func (e *env) approve(token, supervisor, secretField, secret, action string, trx int64) *httptest.ResponseRecorder {

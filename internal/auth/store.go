@@ -147,7 +147,8 @@ func (s *Store) Update(id int64, mutate func(*User) error) (User, error) {
 	if err := mutate(&u); err != nil {
 		return User{}, err
 	}
-	if u.BranchID != 0 {
+	// Cabang hanya diperiksa bila diganti: akun di cabang yang sudah ditutup tetap harus bisa dicabut aksesnya.
+	if u.BranchID != 0 && u.BranchID != before.BranchID {
 		if ok, err := s.branchExists(tx, u.BranchID); err != nil {
 			return User{}, err
 		} else if !ok {
@@ -173,6 +174,17 @@ func (s *Store) Update(id int64, mutate func(*User) error) (User, error) {
 		return User{}, err
 	}
 	return u, tx.Commit()
+}
+
+// ReplaceHash mengganti hash kata sandi (atau PIN) tanpa mencabut token, hanya bila hash lama masih sama.
+// Dipakai untuk menaikkan iterasi hash saat login berhasil.
+func (s *Store) ReplaceHash(id int64, pin bool, old, replacement string) error {
+	col := "sandi_hash"
+	if pin {
+		col = "pin_hash"
+	}
+	_, err := s.db.Exec(`UPDATE pengguna SET `+col+` = ? WHERE id = ? AND `+col+` = ?`, replacement, id, old)
+	return err
 }
 
 // TransaksiInfo mengembalikan cabang dan status transaksi; ok=false bila tidak ada.

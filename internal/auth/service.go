@@ -34,9 +34,9 @@ const (
 	AccessTTL   = 12 * time.Hour  // satu hari kerja/shift
 	ApprovalTTL = 2 * time.Minute // persetujuan void/refund berlaku singkat
 
-	// Batas percobaan gagal sebelum terkunci (durasi kunci eskalatif, lihat limiter).
-	maxUserFailures = 5  // per (username, IP) dan per (pemohon, supervisor)
-	maxIPFailures   = 20 // per IP, melawan penyemprotan banyak username
+	// Batas percobaan sebelum terkunci.
+	maxUserFailures = 5   // per (username, IP) dan per (pemohon, supervisor); kunci eskalatif
+	maxIPFailures   = 100 // kegagalan login per IP (penyemprotan username); kunci tetap 5 menit
 
 	MinSecretLen   = 32
 	minPasswordLen = 8
@@ -69,6 +69,12 @@ type claims struct {
 	Exp int64  `json:"exp"`
 }
 
+// LockedError dikembalikan saat percobaan ditolak karena kunci; RetryAfter = sisa waktu kunci.
+type LockedError struct{ RetryAfter time.Duration }
+
+func (e *LockedError) Error() string        { return ErrLocked.Error() }
+func (e *LockedError) Is(target error) bool { return target == ErrLocked }
+
 // Service memegang logika autentikasi dan otorisasi.
 type Service struct {
 	store     *Store
@@ -76,7 +82,13 @@ type Service struct {
 	now       func() time.Time
 	dummyHash string // dipakai agar waktu respons sama untuk akun yang tidak ada
 	lim       *limiter
+	ipHeader  string // header IP klien dari reverse proxy tepercaya; kosong = pakai alamat koneksi
 }
+
+// SetClientIPHeader menetapkan header (mis. X-Forwarded-For atau X-Real-IP) yang diisi reverse proxy
+// tepercaya sebagai sumber IP klien untuk pembatasan percobaan. Aktifkan HANYA bila server tidak bisa
+// dijangkau langsung tanpa proxy itu, karena nilai header dipercaya apa adanya (entri terakhir untuk XFF).
+func (s *Service) SetClientIPHeader(name string) { s.ipHeader = name }
 
 func NewService(store *Store, secret string) (*Service, error) {
 	if len(secret) < MinSecretLen {
@@ -280,11 +292,10 @@ func (s *Service) ChangePassword(u User, current, next string) error {
 		return err
 	}
 	key := "pwd|" + u.Username
-	if s.lim.locked(key) {
-		return ErrLocked
+	if d := s.lim.reserve(key, maxUserFailures); d > 0 {
+		return &LockedError{d}
 	}
 	if len(current) > maxPasswordLen || !checkSecret(current, u.PasswordHash) {
-		s.lim.fail(key, maxUserFailures)
 		return ErrInvalidCredentials
 	}
 	s.lim.reset(key)
@@ -302,16 +313,38 @@ func (s *Service) Logout(u User) error {
 	return err
 }
 
+// UnlockIP membuka kunci login sebuah IP (jalur pemulihan oleh Owner yang sudah punya sesi).
+func (s *Service) UnlockIP(ip string) { s.lim.clearIP(ip) }
+
+// rehash menaikkan iterasi hash lama setelah verifikasi berhasil; gagal menulis tidak menggagalkan login.
+func (s *Service) rehash(u User, pin bool, secret string) {
+	old := u.PasswordHash
+	if pin {
+		old = u.PINHash
+	}
+	if !needsRehash(old) {
+		return
+	}
+	if h, err := hashSecret(secret); err == nil {
+		_ = s.store.ReplaceHash(u.ID, pin, old, h)
+	}
+}
+
 // Login memverifikasi username + kata sandi dan menerbitkan token akses. ip dipakai untuk pembatasan
 // percobaan per sumber, sehingga penyerang tidak bisa mengunci akun orang lain dari IP berbeda.
+// Percobaan per (username, IP) dicadangkan secara atomik sebelum hashing yang lambat; kegagalan per IP
+// dihitung terpisah dengan ambang lebih longgar dan kunci tetap 5 menit, dan login sukses mereset keduanya.
 func (s *Service) Login(username, password, ip string) (string, time.Time, User, error) {
 	username = normUsername(username)
 	if len(username) > maxUsernameLen || len(password) > maxPasswordLen {
 		return "", time.Time{}, User{}, ErrInvalidCredentials
 	}
 	keyUser, keyIP := "login|"+username+"|"+ip, "loginip|"+ip
-	if s.lim.locked(keyUser) || s.lim.locked(keyIP) {
-		return "", time.Time{}, User{}, ErrLocked
+	if d := s.lim.remaining(keyIP); d > 0 {
+		return "", time.Time{}, User{}, &LockedError{d}
+	}
+	if d := s.lim.reserve(keyUser, maxUserFailures); d > 0 {
+		return "", time.Time{}, User{}, &LockedError{d}
 	}
 	u, ok := s.store.ByUsername(username)
 	hash := s.dummyHash
@@ -319,11 +352,12 @@ func (s *Service) Login(username, password, ip string) (string, time.Time, User,
 		hash = u.PasswordHash
 	}
 	if !checkSecret(password, hash) || !ok || !u.Active {
-		s.lim.fail(keyUser, maxUserFailures)
-		s.lim.fail(keyIP, maxIPFailures)
+		s.lim.failFlat(keyIP, maxIPFailures)
 		return "", time.Time{}, User{}, ErrInvalidCredentials
 	}
 	s.lim.reset(keyUser)
+	s.lim.reset(keyIP)
+	s.rehash(u, false, password)
 	exp := s.now().Add(AccessTTL)
 	tok, err := s.sign(claims{Typ: tokenAccess, Sub: u.ID, Ver: u.TokenVer, Exp: exp.Unix()})
 	return tok, exp, u, err
@@ -362,6 +396,11 @@ func (s *Service) Approve(requester User, supervisor, pin, password, action stri
 	if len(supervisor) > maxUsernameLen || len(pin) > 8 || len(password) > maxPasswordLen {
 		return "", time.Time{}, ValidationError("input terlalu panjang")
 	}
+	// Pemohon yang terkunci ditolak sebelum menyentuh basis data.
+	key := "approve|" + strconv.FormatInt(requester.ID, 10) + "|" + supervisor
+	if d := s.lim.remaining(key); d > 0 {
+		return "", time.Time{}, &LockedError{d}
+	}
 	branch, status, found, err := s.store.TransaksiInfo(transaksiID)
 	if err != nil {
 		return "", time.Time{}, err
@@ -369,9 +408,8 @@ func (s *Service) Approve(requester User, supervisor, pin, password, action stri
 	if !found || branch != requester.BranchID || status != statusTransaksiSelesai {
 		return "", time.Time{}, ErrTransaksiInvalid
 	}
-	key := "approve|" + strconv.FormatInt(requester.ID, 10) + "|" + supervisor
-	if s.lim.locked(key) {
-		return "", time.Time{}, ErrLocked
+	if d := s.lim.reserve(key, maxUserFailures); d > 0 { // atomik, sebelum hashing yang lambat
+		return "", time.Time{}, &LockedError{d}
 	}
 	sup, ok := s.store.ByUsername(supervisor)
 	hash, secret := s.dummyHash, pin+password
@@ -387,10 +425,10 @@ func (s *Service) Approve(requester User, supervisor, pin, password, action stri
 	valid := checkSecret(secret, hash) && ok && sup.Active &&
 		sup.Role.Can(PermVoidApprove) && sup.ID != requester.ID && sup.BranchID == branch
 	if !valid {
-		s.lim.fail(key, maxUserFailures)
 		return "", time.Time{}, ErrInvalidCredentials
 	}
 	s.lim.reset(key)
+	s.rehash(sup, pin != "", secret)
 	jti, err := newJTI()
 	if err != nil {
 		return "", time.Time{}, err

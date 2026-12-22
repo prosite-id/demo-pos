@@ -13,8 +13,20 @@ import (
 
 const hashPrefix = "pbkdf2-sha256"
 
-// var agar test bisa menurunkannya; hash menyimpan jumlah iterasinya sendiri.
-var pbkdf2Iterations = 120000
+// 600.000 iterasi sesuai rekomendasi OWASP untuk PBKDF2-HMAC-SHA256. var agar test bisa menurunkannya.
+// Hash menyimpan jumlah iterasinya sendiri; hash lama di-hash ulang saat login (lihat needsRehash).
+// Implementasi sendiri dipakai karena crypto/pbkdf2 baru ada di Go 1.24 sedangkan go.mod menargetkan 1.22.
+var pbkdf2Iterations = 600000
+
+// needsRehash melaporkan apakah hash memakai iterasi lebih sedikit dari standar saat ini.
+func needsRehash(encoded string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 4 || parts[0] != hashPrefix {
+		return false
+	}
+	iter, err := strconv.Atoi(parts[1])
+	return err == nil && iter < pbkdf2Iterations
+}
 
 // pbkdf2 menghitung satu blok (32 byte) PBKDF2-HMAC-SHA256 (RFC 8018).
 func pbkdf2(password, salt []byte, iter int) []byte {
