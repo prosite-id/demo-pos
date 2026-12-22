@@ -277,6 +277,19 @@ test("struk mendukung 58mm dan 80mm", () => {
   assert.match(sections.struk, /data-receipt-width="80"/);
 });
 
+test("cetak struk: lebar kertas lewat data-width, CSS cetak hanya untuk struk, dan tombol cetak menunggu transaksi", () => {
+  assert.match(html, /<div id="receipt" data-width="80"/);
+  assert.doesNotMatch(html, /id="receipt"[^>]*style=/);
+  for (const w of [58, 80]) assert.match(html, new RegExp(`#receipt\\[data-width="${w}"\\] \\{ width: ${w}mm`));
+  assert.match(html, /@media print/);
+  assert.match(html, /body\[data-printing="receipt"\]/);
+  assert.match(sections.struk, /<button[^>]*id="receipt-print"[^>]*data-print[^>]*disabled/);
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(app, /addEventListener\("beforeprint"/);
+  assert.match(app, /addEventListener\("afterprint"/);
+  assert.match(app, /receiptPageCss\(/);
+});
+
 test("fase 1: tidak ada marketplace atau e-Faktur, dan memakai nama POS Modern", () => {
   assert.equal(APP_NAME, "POS Modern");
   assert.match(html, /<title>POS Modern<\/title>/);

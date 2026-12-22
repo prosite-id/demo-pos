@@ -3,7 +3,7 @@ import test from "node:test";
 
 import {
   MAX_ITEMS, MAX_QUANTITY, addToCart, cartCount, cartItems, cartTotal, cashShortcuts, changeFor, describeHeld,
-  isBarcodeLike, lineTotal, paymentPayload, receiptLines, removeFromCart, setQuantity, validatePayment,
+  isBarcodeLike, lineTotal, paymentPayload, receiptLines, receiptPageCss, receiptPaperMm, removeFromCart, setQuantity, validatePayment,
 } from "../app/sales.mjs";
 
 const kopi = { id: 1, name: "Kopi Susu 250ml", selling_price: 8500 };
@@ -121,4 +121,11 @@ test("struk: baris barang, diskon, total, pembayaran bernomor referensi, dan kem
   const qris = receiptLines({ discount: 0, total: 8500, items: [], payments: [{ method: "qris", amount: 8500, reference: "R9" }] });
   assert.deepEqual(qris.slice(-2), [{ left: "QRIS", right: "8.500" }, { left: "  Ref: R9", right: "" }]);
   assert.equal(qris.some((r) => r.left === "Kembali"), false);
+});
+
+test("struk thermal: @page 58mm atau 80mm, nilai lain jatuh ke 80mm", () => {
+  assert.equal(receiptPageCss(58), "@page { size: 58mm auto; margin: 0; }");
+  assert.equal(receiptPageCss("80"), "@page { size: 80mm auto; margin: 0; }");
+  for (const bad of [undefined, "", "abc", 57, "100mm; } body { display: none"]) assert.equal(receiptPaperMm(bad), 80);
+  assert.equal(receiptPaperMm("58"), 58);
 });

@@ -112,3 +112,15 @@ export function receiptLines(sale) {
 }
 
 const plain = (n) => formatRupiah(n).replace(/^Rp /, "");
+
+// Lebar kertas thermal yang didukung (mm); selain itu dianggap 80 mm.
+export const RECEIPT_WIDTHS = [58, 80];
+export const DEFAULT_RECEIPT_WIDTH = 80;
+
+export function receiptPaperMm(width) {
+  const mm = Number(width);
+  return RECEIPT_WIDTHS.includes(mm) ? mm : DEFAULT_RECEIPT_WIDTH;
+}
+
+// Aturan @page agar printer thermal memakai lebar roll yang dipilih dan tinggi mengikuti isi struk.
+export const receiptPageCss = (width) => `@page { size: ${receiptPaperMm(width)}mm auto; margin: 0; }`;

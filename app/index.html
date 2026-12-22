@@ -39,6 +39,19 @@
       .screen > header p:last-child { @apply text-xs text-slate-500 mt-0.5; }
     }
   </style>
+  <style>
+    /* Struk: lebar mengikuti pilihan kertas (data-width), baik di pratinjau maupun saat dicetak. */
+    #receipt { box-sizing: border-box; max-width: 100%; overflow-wrap: anywhere; }
+    #receipt[data-width="58"] { width: 58mm; padding: 4mm 5mm; }
+    #receipt[data-width="80"] { width: 80mm; padding: 4mm; }
+    /* body[data-printing] dipasang app.js hanya saat mencetak dari layar Struk; layar lain tetap tercetak normal. */
+    @media print {
+      body[data-printing="receipt"] { margin: 0; background: #fff; }
+      body[data-printing="receipt"] :not(#receipt):not(#receipt *):not(:has(#receipt)) { display: none !important; }
+      body[data-printing="receipt"] :has(#receipt) { display: block !important; margin: 0 !important; padding: 0 !important; min-height: 0 !important; border: 0 !important; background: #fff !important; }
+      body[data-printing="receipt"] #receipt { border: 0; max-width: none; font-size: 11px; line-height: 1.35; color: #000; }
+    }
+  </style>
 </head>
 <body class="font-sans bg-slate-100 text-slate-900 antialiased">
 <div id="shell" class="min-h-screen flex flex-col">
@@ -162,7 +175,7 @@
   <div class="grid md:grid-cols-2 gap-4 items-start">
     <div class="card flex justify-center bg-slate-50">
       <p id="receipt-empty" class="text-sm text-slate-500 text-center">Belum ada transaksi untuk dicetak. Selesaikan pembayaran di layar Penjualan lebih dulu.</p>
-      <div id="receipt" class="hidden bg-white border border-dashed border-slate-300 p-4 w-full font-mono text-xs space-y-1" style="max-width:300px">
+      <div id="receipt" data-width="80" class="hidden bg-white border border-dashed border-slate-300 font-mono text-xs space-y-1">
         <p class="text-center font-bold">POS MODERN</p>
         <p id="receipt-meta" class="border-t border-dashed border-slate-300 pt-1"></p>
         <div id="receipt-lines" class="space-y-1"></div>
@@ -172,7 +185,7 @@
     <div class="card space-y-3">
       <p class="lbl">Lebar kertas</p>
       <div class="flex gap-2"><button type="button" data-receipt-width="58" class="btn">58 mm</button><button type="button" data-receipt-width="80" class="btn btn-primary">80 mm</button></div>
-      <button type="button" data-print class="btn w-full">Cetak Struk</button>
+      <button type="button" id="receipt-print" data-print class="btn w-full disabled:opacity-50" disabled>Cetak Struk</button>
       <button data-go="penjualan" class="btn btn-primary w-full">Transaksi Baru</button>
       <button data-go="riwayat" class="btn w-full">Lihat Riwayat</button>
     </div>
