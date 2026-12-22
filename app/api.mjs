@@ -89,6 +89,14 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
   const userPath = (id, tail = "") => `/api/users/${encodeURIComponent(id)}${tail}`;
   const branchPath = (id, tail = "") => `/api/branches/${encodeURIComponent(id)}${tail}`;
   const registerPath = (id, tail = "") => `/api/registers/${encodeURIComponent(id)}${tail}`;
+  const productPath = (id, tail = "") => `/api/products/${encodeURIComponent(id)}${tail}`;
+  // Parameter kosong atau false tidak dikirim.
+  const queryString = (params) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "" && v !== false) q.set(k, String(v));
+    const s = q.toString();
+    return s ? `?${s}` : "";
+  };
 
   return {
     session: () => store.load(),
@@ -127,5 +135,13 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     createRegister: (branchId, r) => request("POST", branchPath(branchId, "/registers"), { body: r }),
     updateRegister: (id, patch) => request("PATCH", registerPath(id), { body: patch }),
     setRegisterActive: (id, active) => request("POST", registerPath(id, active ? "/activate" : "/deactivate")),
+    listProducts: ({ q, category, includeInactive, limit, offset } = {}) =>
+      request("GET", "/api/products" + queryString({ q, category, include_inactive: includeInactive, limit, offset })),
+    createProduct: (p) => request("POST", "/api/products", { body: p }),
+    updateProduct: (id, patch) => request("PATCH", productPath(id), { body: patch }),
+    setProductActive: (id, active) => request("POST", productPath(id, active ? "/activate" : "/deactivate")),
+    listStock: (branchId, { q, limit } = {}) => request("GET", branchPath(branchId, "/stock") + queryString({ q, limit })),
+    setMinimum: (branchId, productId, minimum) =>
+      request("PUT", branchPath(branchId, `/stock/${encodeURIComponent(productId)}/minimum`), { body: { minimum } }),
   };
 }

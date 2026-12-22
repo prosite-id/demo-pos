@@ -4,6 +4,9 @@ import {
   branchPatch, newBranchPayload, newRegisterPayload, registerPatch, validateBranch, validateRegister,
 } from "./branches.mjs";
 import {
+  PAGE_SIZE, formatNumber, formatRupiah, newProductPayload, parseMinimum, productPatch, validateProduct,
+} from "./products.mjs";
+import {
   credentialsPayload, editPayload, needsBranch, needsPin, newUserPayload,
   validateCredentials, validateEdit, validateNewUser,
 } from "./users.mjs";
@@ -68,6 +71,8 @@ function renderBadge() {
   $("#role-badge").textContent = user ? `${user.name} · ${ROLES[user.role]}` : "Belum masuk";
 }
 
+let lastScreen = null; // layar yang terakhir tampil; layar produk dimuat ulang hanya saat dimasuki
+
 function render() {
   const role = getRole();
   const { id, allowed } = resolveScreen(role, currentId());
@@ -91,6 +96,12 @@ function render() {
     openUsers();
     openBranches();
   }
+  if (id !== "form-produk") editingProduct = null;
+  if (allowed && id !== lastScreen) {
+    if (id === "master-produk") openProducts();
+    if (id === "form-produk") openProductForm(editingProduct);
+  }
+  lastScreen = allowed ? id : null;
   window.scrollTo(0, 0);
 }
 
@@ -626,6 +637,237 @@ async function registerAction(btn) {
   }
 }
 
+// ---- Master Produk & Harga (layar 18 dan 19) ----
+
+let products = [];
+let productsTotal = 0;
+let productsOffset = 0;
+let productsQuery = "";
+let productsSeq = 0; // jawaban daftar yang lebih lama dari permintaan terakhir diabaikan
+let productsNotice = ""; // pesan sukses dari formulir, ditampilkan di daftar
+let editingProduct = null; // produk yang diubah; null = tambah baru
+let minLoaded = null; // stok minimum cabang terpilih saat dimuat; null = belum ada nilai
+let minSeq = 0;
+const knownCategories = new Set();
+const productsMsg = (text, cls) => showText($("#products-msg"), text, cls);
+const productForm = () => $("#product-form");
+const productFormError = (text) => showText($("#product-form-error"), text, "text-red-600");
+const priceText = (n) => (Number.isFinite(n) ? formatNumber(n) : "");
+
+function renderProducts() {
+  const body = $("#products-body");
+  body.replaceChildren();
+  for (const p of products) {
+    tableRow(body, (cell) => {
+      cell(p.barcode || "—");
+      cell(p.sku);
+      cell(p.name);
+      cell(p.category || "—");
+      cell(formatRupiah(p.purchase_price));
+      cell(formatRupiah(p.selling_price));
+      cell("").append(statusBadge(p.active));
+      const actions = cell("");
+      actions.className = "space-x-1";
+      actions.append(
+        rowAction("productAction", "Ubah", "edit", p.id),
+        p.active
+          ? rowAction("productAction", "Nonaktifkan", "deactivate", p.id, "btn-danger")
+          : rowAction("productAction", "Aktifkan", "activate", p.id),
+      );
+    });
+  }
+  if (!products.length) emptyRow(body, 8, "Produk tidak ditemukan.");
+  $("#products-range").textContent = products.length
+    ? `${productsOffset + 1}–${productsOffset + products.length} dari ${productsTotal} produk`
+    : "";
+  $("#products-prev").disabled = productsOffset === 0;
+  $("#products-next").disabled = productsOffset + products.length >= productsTotal;
+}
+
+async function loadProducts() {
+  const seq = ++productsSeq;
+  const token = api.session()?.token;
+  try {
+    const r = await api.listProducts({
+      q: productsQuery, includeInactive: $("#product-inactive").checked, limit: PAGE_SIZE, offset: productsOffset,
+    });
+    if (seq !== productsSeq || api.session()?.token !== token || currentId() !== "master-produk") return;
+    if (!r.items.length && productsOffset > 0) {
+      // halaman terakhir kosong (mis. produk terakhirnya dinonaktifkan): mundur ke halaman terakhir yang ada
+      productsOffset = Math.max(0, Math.ceil(r.total / PAGE_SIZE) - 1) * PAGE_SIZE;
+      return loadProducts();
+    }
+    products = r.items;
+    productsTotal = r.total;
+    for (const p of products) if (p.category) knownCategories.add(p.category);
+    renderProducts();
+  } catch (ex) {
+    if (seq === productsSeq && ex.status !== 401) productsMsg(errorMessage(ex), "text-red-600");
+  }
+}
+
+function openProducts() {
+  productsOffset = 0;
+  productsQuery = "";
+  $("#product-q").value = "";
+  $("#product-inactive").checked = false;
+  products = [];
+  productsTotal = 0;
+  renderProducts();
+  productsMsg(productsNotice, "text-green-700");
+  productsNotice = "";
+  loadProducts();
+}
+
+function searchProducts(e) {
+  e.preventDefault();
+  productsQuery = $("#product-q").value.trim();
+  productsOffset = 0;
+  productsMsg("");
+  loadProducts();
+}
+
+function pageProducts(step) {
+  productsOffset = Math.max(0, productsOffset + step * PAGE_SIZE);
+  productsMsg("");
+  loadProducts();
+}
+
+async function productAction(btn) {
+  const product = products.find((p) => String(p.id) === btn.dataset.rowId);
+  if (!product) return;
+  const action = btn.dataset.productAction;
+  if (action === "edit") {
+    editingProduct = product;
+    return go("form-produk");
+  }
+  productsMsg("");
+  try {
+    if (action === "deactivate") {
+      if (!confirm(`Nonaktifkan produk ${product.name}? Produk tidak muncul lagi di kasir sampai diaktifkan kembali.`)) return;
+      await api.setProductActive(product.id, false);
+      productsMsg(`Produk ${product.sku} dinonaktifkan.`, "text-green-700");
+    } else if (action === "activate") {
+      await api.setProductActive(product.id, true);
+      productsMsg(`Produk ${product.sku} diaktifkan.`, "text-green-700");
+    }
+    await loadProducts();
+  } catch (ex) {
+    if (ex.status !== 401) productsMsg(errorMessage(ex), "text-red-600");
+  }
+}
+
+// Setelah produk tersimpan, formulir beralih ke mode ubah agar percobaan ulang tidak membuat produk ganda.
+function showProductEditing(product) {
+  editingProduct = product;
+  const f = productForm();
+  $("#product-form-title").textContent = `Ubah produk: ${product.sku}`;
+  f.sku.disabled = true;
+}
+
+function openProductForm(product) {
+  const f = productForm();
+  f.reset();
+  editingProduct = null;
+  productFormError("");
+  $("#product-form-title").textContent = "Tambah produk";
+  f.sku.disabled = false;
+  f.sku.value = product?.sku ?? "";
+  f.barcode.value = product?.barcode ?? "";
+  f.nama.value = product?.name ?? "";
+  f.kategori.value = product?.category ?? "";
+  f.satuan.value = product?.unit ?? "pcs";
+  f.harga_beli.value = priceText(product?.purchase_price);
+  f.harga_jual.value = priceText(product?.selling_price);
+  $("#p-kat-list").replaceChildren(...[...knownCategories].sort().map((c) => new Option(c)));
+  minLoaded = null;
+  minSeq++;
+  if (product) showProductEditing(product);
+  loadProductBranches();
+  (product ? f.nama : f.sku).focus();
+}
+
+// Stok minimum bersifat per cabang; hanya cabang aktif yang ditawarkan.
+async function loadProductBranches() {
+  const token = api.session()?.token;
+  try {
+    const list = await api.listBranches();
+    if (api.session()?.token !== token || currentId() !== "form-produk") return;
+    const select = $("#p-cabang");
+    const keep = select.value;
+    select.replaceChildren(
+      new Option("— Tidak diatur —", ""),
+      ...list.filter((b) => b.active).map((b) => new Option(`${b.name} (${b.code})`, String(b.id))),
+    );
+    select.value = keep;
+  } catch (ex) {
+    if (ex.status !== 401) productFormError(`Daftar cabang gagal dimuat, stok minimum belum bisa diatur. ${errorMessage(ex)}`);
+  }
+}
+
+// Memuat stok minimum produk yang sedang diubah di cabang terpilih.
+async function loadMinimum() {
+  const f = productForm();
+  const seq = ++minSeq;
+  minLoaded = null;
+  f.stok_minimum.value = "";
+  const product = editingProduct;
+  const branchId = f.cabang.value;
+  if (!product || !branchId) return;
+  try {
+    const r = await api.listStock(branchId, { q: product.sku, limit: 200 });
+    if (seq !== minSeq) return;
+    const item = r.items.find((i) => i.product_id === product.id);
+    if (item) {
+      minLoaded = item.minimum;
+      f.stok_minimum.value = String(item.minimum);
+    }
+  } catch (ex) {
+    if (seq === minSeq && ex.status !== 401) productFormError(errorMessage(ex));
+  }
+}
+
+async function saveProduct(e) {
+  e.preventDefault();
+  const f = e.target;
+  const v = {
+    sku: f.sku.value, barcode: f.barcode.value, name: f.nama.value, unit: f.satuan.value, category: f.kategori.value,
+    purchasePrice: f.harga_beli.value, sellingPrice: f.harga_jual.value, branchId: f.cabang.value, minimum: f.stok_minimum.value,
+  };
+  const errors = validateProduct(v, !editingProduct);
+  if (errors.length) return productFormError(errors.join(" "));
+  const minimum = v.branchId ? parseMinimum(v.minimum) : null;
+  const setMinimum = minimum !== null && minimum !== minLoaded;
+  const isNew = !editingProduct;
+  const patch = isNew ? null : productPatch(editingProduct, v);
+  if (!isNew && !Object.keys(patch).length && !setMinimum) return productFormError("Tidak ada perubahan.");
+  const btn = $("#product-save");
+  btn.disabled = true;
+  let stage = "produk";
+  try {
+    let saved = editingProduct;
+    if (isNew) {
+      saved = await api.createProduct(newProductPayload(v));
+      showProductEditing(saved);
+    } else if (Object.keys(patch).length) {
+      saved = await api.updateProduct(editingProduct.id, patch);
+      editingProduct = saved;
+    }
+    if (setMinimum) {
+      stage = "stok minimum";
+      await api.setMinimum(Number(v.branchId), saved.id, minimum);
+      minLoaded = minimum;
+    }
+    productsNotice = `Produk ${saved.sku} ${isNew ? "dibuat" : "diperbarui"}.`;
+    go("master-produk");
+  } catch (ex) {
+    if (ex.status === 401) return;
+    productFormError(stage === "produk" ? errorMessage(ex) : `Produk tersimpan, tetapi stok minimum belum diatur. ${errorMessage(ex)}`);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 document.addEventListener("click", (e) => {
   const goEl = e.target.closest("[data-go]");
   if (goEl) {
@@ -657,6 +899,10 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("#register-add")) return openRegisterForm(null);
   if (e.target.closest("#register-cancel")) return closeRegisterForm();
   if (e.target.closest("#registers-close")) return closeRegisters();
+  const productBtn = e.target.closest("[data-product-action]");
+  if (productBtn) return productAction(productBtn);
+  if (e.target.closest("#products-prev")) return pageProducts(-1);
+  if (e.target.closest("#products-next")) return pageProducts(1);
   const width = e.target.closest("[data-receipt-width]");
   if (width) {
     $("#receipt").style.maxWidth = width.dataset.receiptWidth === "58" ? "220px" : "300px";
@@ -673,7 +919,7 @@ document.addEventListener("click", (e) => {
 // Formulir nyata ditangani lewat id; formulir mockup lain tidak dikirim ke server.
 const REAL_FORMS = {
   "login-form": submitLogin, "user-form": saveUser, "cred-form": saveCredentials,
-  "branch-form": saveBranch, "register-form": saveRegister,
+  "branch-form": saveBranch, "register-form": saveRegister, "product-search": searchProducts, "product-form": saveProduct,
 };
 document.addEventListener("submit", (e) => {
   const handler = REAL_FORMS[e.target.id];
@@ -681,6 +927,11 @@ document.addEventListener("submit", (e) => {
   else e.preventDefault();
 });
 $("#user-role").addEventListener("change", syncUserForm);
+$("#product-inactive").addEventListener("change", () => {
+  productsOffset = 0;
+  loadProducts();
+});
+$("#p-cabang").addEventListener("change", loadMinimum);
 
 $("#screen-count").textContent = String(SCREENS.length);
 window.addEventListener("hashchange", render);
