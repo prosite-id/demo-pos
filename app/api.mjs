@@ -87,6 +87,8 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
   }
 
   const userPath = (id, tail = "") => `/api/users/${encodeURIComponent(id)}${tail}`;
+  const branchPath = (id, tail = "") => `/api/branches/${encodeURIComponent(id)}${tail}`;
+  const registerPath = (id, tail = "") => `/api/registers/${encodeURIComponent(id)}${tail}`;
 
   return {
     session: () => store.load(),
@@ -117,5 +119,13 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     setActive: (id, active) => request("POST", userPath(id, active ? "/activate" : "/deactivate")),
     resetCredentials: (id, cred) => request("POST", userPath(id, "/credentials"), { body: cred }),
     unlock: (id) => request("POST", userPath(id, "/unlock")),
+    listBranches: () => request("GET", "/api/branches"),
+    createBranch: (b) => request("POST", "/api/branches", { body: b }),
+    updateBranch: (id, patch) => request("PATCH", branchPath(id), { body: patch }),
+    setBranchActive: (id, active) => request("POST", branchPath(id, active ? "/activate" : "/deactivate")),
+    listRegisters: (branchId) => request("GET", branchPath(branchId, "/registers")),
+    createRegister: (branchId, r) => request("POST", branchPath(branchId, "/registers"), { body: r }),
+    updateRegister: (id, patch) => request("PATCH", registerPath(id), { body: patch }),
+    setRegisterActive: (id, active) => request("POST", registerPath(id, active ? "/activate" : "/deactivate")),
   };
 }

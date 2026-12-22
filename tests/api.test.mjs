@@ -166,6 +166,59 @@ test("endpoint kelola pengguna memakai metode dan path yang sesuai kontrak serve
   assert.equal(calls[3].body, undefined);
 });
 
+test("endpoint cabang dan mesin kasir memakai metode dan path yang sesuai kontrak server", async () => {
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(/activate$/.test(url) ? 204 : 200, [])));
+  await api.login("ryan", "rahasia123");
+  await api.listBranches();
+  await api.createBranch({ code: "CBG-02", name: "Cabang Baru", address: "" });
+  await api.updateBranch(2, { name: "Cabang B" });
+  await api.setBranchActive(2, false);
+  await api.setBranchActive(2, true);
+  await api.listRegisters(2);
+  await api.createRegister(2, { code: "KASIR-1", name: "Kasir Depan" });
+  await api.updateRegister(9, { name: "Kasir Belakang" });
+  await api.setRegisterActive(9, false);
+  await api.setRegisterActive(9, true);
+  assert.deepEqual(
+    calls.slice(1).map((c) => `${c.method} ${c.url.replace("http://x", "")}`),
+    [
+      "GET /api/branches",
+      "POST /api/branches",
+      "PATCH /api/branches/2",
+      "POST /api/branches/2/deactivate",
+      "POST /api/branches/2/activate",
+      "GET /api/branches/2/registers",
+      "POST /api/branches/2/registers",
+      "PATCH /api/registers/9",
+      "POST /api/registers/9/deactivate",
+      "POST /api/registers/9/activate",
+    ],
+  );
+  assert.deepEqual(calls[2].body, { code: "CBG-02", name: "Cabang Baru", address: "" });
+  assert.deepEqual(calls[7].body, { code: "KASIR-1", name: "Kasir Depan" });
+  assert.equal(calls[1].headers.Authorization, "Bearer tok.sig");
+  assert.equal(calls[4].body, undefined);
+});
+
+test("kode 409 dari server (kode dipakai, cabang terakhir, shift terbuka) menampilkan pesan server", async () => {
+  const { api } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(409, { error: "cabang masih punya shift yang terbuka" })));
+  await api.login("ryan", "rahasia123");
+  await assert.rejects(api.setBranchActive(2, false), (e) => {
+    assert.equal(e.status, 409);
+    assert.equal(errorMessage(e), "cabang masih punya shift yang terbuka");
+    return true;
+  });
+});
+
+test("id cabang dan mesin di path di-encode", async () => {
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(204)));
+  await api.login("ryan", "rahasia123");
+  await api.setBranchActive("2/../../auth/logout", true);
+  await api.setRegisterActive("9/../x", true);
+  assert.equal(calls[1].url, "http://x/api/branches/2%2F..%2F..%2Fauth%2Flogout/activate");
+  assert.equal(calls[2].url, "http://x/api/registers/9%2F..%2Fx/activate");
+});
+
 test("id di path di-encode (tidak bisa menyelipkan path lain)", async () => {
   const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(204)));
   await api.login("ryan", "rahasia123");
