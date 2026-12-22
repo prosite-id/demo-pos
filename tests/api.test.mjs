@@ -232,6 +232,27 @@ test("endpoint produk dan stok minimum memakai metode, path, dan query sesuai ko
   assert.equal(calls[1].headers.Authorization, "Bearer tok.sig");
 });
 
+test("endpoint stok: daftar (low/offset), barang masuk, dan opname memakai metode, path, dan badan sesuai kontrak server", async () => {
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(url.includes("/stock/") ? 201 : 200, { items: [], total: 0 })));
+  await api.login("ryan", "rahasia123");
+  await api.listStock(3, { q: "kopi", limit: 50, offset: 100, low: true });
+  await api.listStock(3, { limit: 1, low: false });
+  await api.createReceipt({ reference: "SJ-1", items: [{ product_id: 7, quantity: 2, unit_cost: 6000 }] });
+  await api.createOpname({ items: [{ product_id: 7, physical_quantity: 0 }] });
+  assert.deepEqual(
+    calls.slice(1).map((c) => `${c.method} ${c.url.replace("http://x", "")}`),
+    [
+      "GET /api/branches/3/stock?q=kopi&limit=50&offset=100&low=true",
+      "GET /api/branches/3/stock?limit=1",
+      "POST /api/stock/receipts",
+      "POST /api/stock/opnames",
+    ],
+  );
+  assert.deepEqual(calls[3].body, { reference: "SJ-1", items: [{ product_id: 7, quantity: 2, unit_cost: 6000 }] });
+  assert.deepEqual(calls[4].body, { items: [{ product_id: 7, physical_quantity: 0 }] }, "jumlah fisik 0 tetap dikirim");
+  assert.equal(calls[3].headers.Authorization, "Bearer tok.sig");
+});
+
 test("galat produk dari server (409 SKU/barcode ganda, 403 bukan Owner) tampil sebagai pesan yang jelas", async () => {
   const { api } = setup((url, init) => {
     if (url.endsWith("/login")) return loginOk();

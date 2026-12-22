@@ -280,58 +280,85 @@
 <!-- 10 STOK -->
 <section data-screen="stok" class="screen hidden">
   <header><p class="screen-tag">Layar 10 · Kepala Toko / Owner</p><h2>Stok & Peringatan Minimum</h2><p>Barang di bawah batas minimum ditandai agar segera dipesan.</p></header>
-  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
-    <div class="kpi"><p>Total SKU</p><p>412</p></div><div class="kpi"><p>Di bawah minimum</p><p class="!text-red-600">7</p></div>
-    <div class="kpi"><p>Menipis</p><p class="!text-amber-600">15</p></div><div class="kpi"><p>Nilai persediaan</p><p>Rp 86,4 jt</p></div>
+  <div class="grid grid-cols-2 gap-3 mb-4 max-w-md">
+    <div class="kpi"><p>Total produk aktif</p><p id="stock-kpi-total">—</p></div><div class="kpi"><p>Di bawah minimum</p><p id="stock-kpi-low" class="!text-red-600">—</p></div>
   </div>
   <div class="flex flex-wrap gap-2 mb-3">
     <button data-go="penerimaan-barang" class="btn btn-primary">Penerimaan Barang</button><button data-go="stok-opname" class="btn">Stok Opname</button>
     <button data-go="transfer-stok" class="btn">Transfer Stok</button><button data-go="buat-po" class="btn">Buat PO</button>
   </div>
+  <div class="flex flex-col sm:flex-row gap-2 mb-3">
+    <div data-only="owner" class="sm:w-64"><label class="lbl" for="stock-branch">Cabang</label><select id="stock-branch" class="inp"></select></div>
+    <form id="stock-search" class="flex flex-1 gap-2 sm:items-end" role="search" novalidate>
+      <input id="stock-q" name="q" class="inp" placeholder="Cari nama / SKU / barcode…" aria-label="Cari stok" autocomplete="off" />
+      <button type="submit" class="btn shrink-0">Cari</button>
+    </form>
+  </div>
+  <label class="flex items-center gap-2 text-xs font-semibold text-slate-500 mb-3"><input id="stock-low" type="checkbox" /> Hanya yang di bawah minimum</label>
+  <p id="stock-msg" class="text-sm font-semibold mb-3 hidden" role="status"></p>
   <div class="card overflow-x-auto"><table class="tbl">
-    <thead><tr><th>Barang</th><th>Stok</th><th>Minimum</th><th>Status</th></tr></thead>
-    <tbody>
-      <tr><td>Beras 5kg</td><td>6</td><td>10</td><td><span class="badge b-bad">Di bawah minimum</span></td></tr>
-      <tr><td>Roti Tawar Gandum</td><td>12</td><td>10</td><td><span class="badge b-warn">Menipis</span></td></tr>
-      <tr><td>Kopi Susu 250ml</td><td>42</td><td>20</td><td><span class="badge b-ok">Aman</span></td></tr>
-    </tbody>
+    <thead><tr><th>Barang</th><th>SKU</th><th>Stok</th><th>Minimum</th><th>Status</th></tr></thead>
+    <tbody id="stock-body"></tbody>
   </table></div>
+  <div class="flex items-center justify-between gap-2 mt-3">
+    <p id="stock-range" class="text-xs text-slate-500"></p>
+    <div class="flex gap-2"><button id="stock-prev" type="button" class="btn !py-1.5 text-xs">Sebelumnya</button><button id="stock-next" type="button" class="btn !py-1.5 text-xs">Berikutnya</button></div>
+  </div>
 </section>
 
 <!-- 11 PENERIMAAN BARANG -->
 <section data-screen="penerimaan-barang" class="screen hidden">
   <header><p class="screen-tag">Layar 11 · Kepala Toko</p><h2>Penerimaan Barang</h2><p>Menyimpan penerimaan otomatis menambah stok dan memperbarui harga beli.</p></header>
-  <form class="card space-y-4">
-    <div class="grid sm:grid-cols-3 gap-3">
-      <div><label class="lbl" for="po-ref">Dari PO</label><select id="po-ref" class="inp"><option>PO-0017 · PT Sumber Pangan</option><option>Tanpa PO</option></select></div>
-      <div><label class="lbl" for="sj">No. surat jalan</label><input id="sj" class="inp" placeholder="SJ-…" /></div>
-      <div><label class="lbl" for="tgl-terima">Tanggal terima</label><input id="tgl-terima" class="inp" type="date" value="2026-12-22" /></div>
-    </div>
-    <div class="overflow-x-auto"><table class="tbl">
-      <thead><tr><th>Barang</th><th>Dipesan</th><th>Diterima</th><th>Harga beli (Rp)</th></tr></thead>
-      <tbody>
-        <tr><td>Beras 5kg</td><td>30</td><td><input class="inp !w-20" value="30" aria-label="Jumlah diterima Beras" /></td><td><input class="inp !w-28" value="62.000" aria-label="Harga beli Beras" /></td></tr>
-        <tr><td>Minyak Goreng 1L</td><td>24</td><td><input class="inp !w-20" value="24" aria-label="Jumlah diterima Minyak" /></td><td><input class="inp !w-28" value="17.800" aria-label="Harga beli Minyak" /></td></tr>
-      </tbody>
-    </table></div>
-    <div class="flex gap-2"><button data-go="stok" type="button" class="btn">Batal</button><button data-go="pembelian" class="btn btn-primary flex-1">Simpan Penerimaan</button></div>
-  </form>
+  <div id="receipt-done" class="card space-y-3 hidden" role="status">
+    <p id="receipt-done-msg" class="font-bold text-green-700"></p>
+    <div class="flex gap-2"><button id="receipt-again" type="button" class="btn">Terima Barang Lagi</button><button data-go="stok" type="button" class="btn btn-primary flex-1">Lihat Stok</button></div>
+  </div>
+  <div id="receipt-panel" class="space-y-4">
+    <form id="receipt-search" class="card flex flex-col sm:flex-row gap-2" role="search" novalidate>
+      <input id="receipt-q" name="q" class="inp" placeholder="Cari / scan barang (nama, SKU, barcode)…" aria-label="Cari barang yang diterima" autocomplete="off" />
+      <button type="submit" class="btn shrink-0">Cari</button>
+    </form>
+    <p id="receipt-search-msg" class="text-sm font-semibold hidden" role="status"></p>
+    <ul id="receipt-results" class="card text-sm divide-y divide-slate-100 hidden"></ul>
+    <form id="receipt-form" class="card space-y-4" novalidate>
+      <div class="max-w-sm"><label class="lbl" for="sj">No. surat jalan (opsional)</label><input id="sj" name="reference" class="inp" placeholder="SJ-…" maxlength="100" autocomplete="off" /></div>
+      <div class="overflow-x-auto"><table class="tbl">
+        <thead><tr><th>Barang</th><th>Diterima</th><th>Harga beli (Rp)</th><th>Subtotal</th><th>Aksi</th></tr></thead>
+        <tbody id="receipt-body"></tbody>
+      </table></div>
+      <p class="text-sm font-bold">Total: <span id="receipt-total">Rp 0</span></p>
+      <p id="receipt-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
+      <div class="flex gap-2"><button data-go="stok" type="button" class="btn">Batal</button><button id="receipt-submit" type="submit" class="btn btn-primary flex-1">Simpan Penerimaan</button></div>
+    </form>
+  </div>
 </section>
 
 <!-- 12 STOK OPNAME -->
 <section data-screen="stok-opname" class="screen hidden">
-  <header><p class="screen-tag">Layar 12 · Kepala Toko</p><h2>Stok Opname</h2><p>Masukkan hasil hitung fisik; selisih dihitung otomatis.</p></header>
-  <form class="card space-y-4">
+  <header><p class="screen-tag">Layar 12 · Kepala Toko</p><h2>Stok Opname</h2><p>Masukkan hasil hitung fisik; selisih dihitung otomatis. Barang yang kolom fisiknya kosong tidak diubah.</p></header>
+  <div id="opname-done" class="card space-y-3 mb-4 hidden" role="status">
+    <p id="opname-done-msg" class="font-bold text-green-700"></p>
     <div class="overflow-x-auto"><table class="tbl">
       <thead><tr><th>Barang</th><th>Sistem</th><th>Fisik</th><th>Selisih</th></tr></thead>
-      <tbody>
-        <tr><td>Kopi Susu 250ml</td><td>42</td><td><input class="inp !w-20" value="42" aria-label="Fisik Kopi" /></td><td>0</td></tr>
-        <tr><td>Mi Instan Goreng</td><td>120</td><td><input class="inp !w-20" value="118" aria-label="Fisik Mi" /></td><td class="text-red-600 font-bold">−2</td></tr>
-        <tr><td>Air Mineral 600ml</td><td>200</td><td><input class="inp !w-20" value="203" aria-label="Fisik Air" /></td><td class="text-green-700 font-bold">+3</td></tr>
-      </tbody>
+      <tbody id="opname-done-body"></tbody>
     </table></div>
-    <div><label class="lbl" for="cat-opname">Catatan selisih</label><input id="cat-opname" class="inp" placeholder="Alasan selisih" /></div>
-    <div class="flex gap-2"><button data-go="stok" type="button" class="btn">Batal</button><button data-go="stok" class="btn btn-primary flex-1">Simpan Hasil Opname</button></div>
+  </div>
+  <form id="opname-search" class="flex gap-2 mb-3" role="search" novalidate>
+    <input id="opname-q" name="q" class="inp" placeholder="Cari nama / SKU / barcode…" aria-label="Cari barang untuk opname" autocomplete="off" />
+    <button type="submit" class="btn shrink-0">Cari</button>
+  </form>
+  <form id="opname-form" class="card space-y-4" novalidate>
+    <div class="overflow-x-auto"><table class="tbl">
+      <thead><tr><th>Barang</th><th>Sistem</th><th>Fisik</th><th>Selisih</th></tr></thead>
+      <tbody id="opname-body"></tbody>
+    </table></div>
+    <div class="flex items-center justify-between gap-2">
+      <p id="opname-range" class="text-xs text-slate-500"></p>
+      <div class="flex gap-2"><button id="opname-prev" type="button" class="btn !py-1.5 text-xs">Sebelumnya</button><button id="opname-next" type="button" class="btn !py-1.5 text-xs">Berikutnya</button></div>
+    </div>
+    <p id="opname-count" class="text-sm font-semibold text-slate-600"></p>
+    <p id="opname-msg" class="text-sm font-semibold hidden" role="alert"></p>
+    <div class="flex gap-2"><button data-go="stok" type="button" class="btn">Batal</button><button id="opname-submit" type="submit" class="btn btn-primary flex-1">Simpan Hasil Opname</button></div>
   </form>
 </section>
 

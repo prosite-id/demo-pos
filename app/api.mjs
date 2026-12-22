@@ -177,7 +177,13 @@ export function createApi({ fetchFn = (...a) => fetch(...a), storage, base = "",
     requestApproval: (body) => request("POST", "/api/auth/supervisor-approval", { body, keep401: true }),
     reverseSale: (id, action, body) =>
       request("POST", `/api/sales/${encodeURIComponent(id)}/${action === "refund" ? "refund" : "void"}`, { body }),
-    listStock: (branchId, { q, limit } = {}) => request("GET", branchPath(branchId, "/stock") + queryString({ q, limit })),
+    // low: hanya produk di bawah stok minimum. Kepala Toko hanya boleh cabangnya sendiri (server yang membatasi).
+    listStock: (branchId, { q, limit, offset, low } = {}) =>
+      request("GET", branchPath(branchId, "/stock") + queryString({ q, limit, offset, low })),
+    // Kepala Toko saja; selalu dicatat di cabang pengguna. items: [{ product_id, quantity, unit_cost }].
+    createReceipt: (body) => request("POST", "/api/stock/receipts", { body }),
+    // items: [{ product_id, physical_quantity }]; jawabannya { items: [selisih per produk] }.
+    createOpname: (body) => request("POST", "/api/stock/opnames", { body }),
     setMinimum: (branchId, productId, minimum) =>
       request("PUT", branchPath(branchId, `/stock/${encodeURIComponent(productId)}/minimum`), { body: { minimum } }),
   };
