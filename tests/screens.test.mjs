@@ -195,7 +195,34 @@ test("void/refund: Kasir hanya mengajukan; PIN supervisor dan tombol setujui khu
   }
 });
 
+test("Buka Shift & Tutup Shift: hanya Kasir, formulir nyata tanpa angka mockup, terdaftar di app.js", () => {
+  assert.deepEqual(byId("buka-shift").roles, ["kasir"]);
+  assert.deepEqual(byId("tutup-shift").roles, ["kasir"]);
+  for (const role of ["kepala_toko", "owner"]) {
+    assert.equal(canAccess(role, "buka-shift"), false, role);
+    assert.equal(canAccess(role, "tutup-shift"), false, role);
+  }
+  const buka = sections["buka-shift"];
+  for (const id of ["shift-open-form", "shift-register", "modal-awal", "shift-open-error", "shift-open-submit", "shift-running"]) {
+    assert.match(buka, new RegExp(`id="${id}"`), id);
+  }
+  // Mulai Shift mengirim formulir ke server; tidak lagi tombol yang langsung pindah ke Penjualan.
+  assert.doesNotMatch(buka, /<button[^>]*id="shift-open-submit"[^>]*data-go|<button[^>]*data-go[^>]*id="shift-open-submit"/);
+  assert.doesNotMatch(buka, /Sari Wulandari|catatan-shift/);
+  const tutup = sections["tutup-shift"];
+  for (const id of ["shift-close-form", "uang-laci", "shift-close-diff", "shift-close-error", "shift-close-submit", "shift-close-done", "shift-close-empty"]) {
+    assert.match(tutup, new RegExp(`id="${id}"`), id);
+  }
+  assert.doesNotMatch(tutup, /Rp 1\.745\.000|Rp 1\.245\.000/);
+  assert.equal([...tutup.matchAll(/<form\b/g)].length, 1);
+  assert.doesNotMatch(tutup, /<button[^>]*id="shift-close-submit"[^>]*data-logout|<button[^>]*data-logout[^>]*id="shift-close-submit"/);
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(app, /"shift-open-form": submitOpenShift/);
+  assert.match(app, /"shift-close-form": submitCloseShift/);
+});
+
 test("Tutup Shift dan tombol Keluar menghapus sesi (data-logout), bukan sekadar pindah ke login", () => {
+  // Setelah shift berhasil ditutup, panel hasil menampilkan tombol Keluar.
   assert.match(sections["tutup-shift"], /<button data-logout /);
   assert.doesNotMatch(sections["tutup-shift"], /data-go="login"/);
   assert.match(html, /<button id="logout" data-logout /);

@@ -4,8 +4,11 @@ import {
   branchPatch, newBranchPayload, newRegisterPayload, registerPatch, validateBranch, validateRegister,
 } from "./branches.mjs";
 import {
-  PAGE_SIZE, formatNumber, formatRupiah, newProductPayload, parseMinimum, productPatch, validateProduct,
+  PAGE_SIZE, formatNumber, formatRupiah, newProductPayload, parseMinimum, parseRupiah, productPatch, validateProduct,
 } from "./products.mjs";
+import {
+  activeRegisters, cashSales, closePayload, describeDifference, formatDateTime, openPayload, validateClose, validateOpen,
+} from "./shifts.mjs";
 import {
   credentialsPayload, editPayload, needsBranch, needsPin, newUserPayload,
   validateCredentials, validateEdit, validateNewUser,
@@ -100,6 +103,8 @@ function render() {
   if (allowed && id !== lastScreen) {
     if (id === "master-produk") openProducts();
     if (id === "form-produk") openProductForm(editingProduct);
+    if (id === "buka-shift") openShiftScreen();
+    if (id === "tutup-shift") closeShiftScreen();
   }
   lastScreen = allowed ? id : null;
   window.scrollTo(0, 0);
@@ -868,6 +873,135 @@ async function saveProduct(e) {
   }
 }
 
+// ---- Buka & Tutup Shift (layar Kasir) ----
+
+let shiftSeq = 0; // jawaban server untuk layar yang sudah ditinggalkan diabaikan
+let closingShift = null; // shift terbuka yang akan ditutup; null = belum dimuat atau sudah ditutup
+
+// Mengembalikan fungsi yang melaporkan apakah pemuatan ini sudah usang (pindah layar, ganti sesi, atau pemuatan baru).
+function shiftLoad(screenId) {
+  const seq = ++shiftSeq;
+  const token = api.session()?.token;
+  return () => seq !== shiftSeq || api.session()?.token !== token || currentId() !== screenId;
+}
+
+function setDifference(el, difference) {
+  const d = describeDifference(difference);
+  el.textContent = d ? d.text : "—";
+  el.classList.remove("text-red-600", "text-green-700");
+  if (d) el.classList.add(d.cls);
+}
+
+async function openShiftScreen() {
+  const stale = shiftLoad("buka-shift");
+  const user = me();
+  const form = $("#shift-open-form");
+  const err = $("#shift-open-error");
+  const submit = $("#shift-open-submit");
+  form.reset();
+  showText(err, "");
+  $("#shift-open-cashier").textContent = user.name;
+  $("#shift-open-time").textContent = formatDateTime(new Date().toISOString());
+  $("#shift-register").replaceChildren();
+  $("#shift-running").classList.add("hidden");
+  form.classList.remove("hidden");
+  submit.disabled = true;
+  try {
+    const running = await api.currentShift();
+    if (stale()) return;
+    if (running) {
+      $("#shift-running-info").textContent = `Dibuka ${formatDateTime(running.opened_at)} · modal awal ${formatRupiah(running.opening_cash)}.`;
+      $("#shift-running").classList.remove("hidden");
+      form.classList.add("hidden");
+      return;
+    }
+    if (!user.branch_id) return showText(err, "Akun Anda belum terhubung ke cabang. Hubungi Owner.", "text-red-600");
+    const registers = activeRegisters(await api.listRegisters(user.branch_id));
+    if (stale()) return;
+    $("#shift-register").replaceChildren(...registers.map((r) => new Option(`${r.name} (${r.code})`, String(r.id))));
+    if (!registers.length) return showText(err, "Belum ada mesin kasir aktif di cabang ini. Hubungi Owner.", "text-red-600");
+    submit.disabled = false;
+  } catch (ex) {
+    if (!stale() && ex.status !== 401) showText(err, errorMessage(ex), "text-red-600");
+  }
+}
+
+async function submitOpenShift(e) {
+  e.preventDefault();
+  const f = e.target;
+  const err = $("#shift-open-error");
+  const v = { registerId: f.register.value, openingCash: f.opening_cash.value };
+  const errors = validateOpen(v);
+  if (errors.length) return showText(err, errors.join(" "), "text-red-600");
+  const btn = $("#shift-open-submit");
+  btn.disabled = true;
+  try {
+    const { register_id, opening_cash } = openPayload(v);
+    await api.openShift(register_id, opening_cash);
+    go("penjualan");
+  } catch (ex) {
+    if (ex.status !== 401) showText(err, errorMessage(ex), "text-red-600");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function closeShiftScreen() {
+  const stale = shiftLoad("tutup-shift");
+  const form = $("#shift-close-form");
+  closingShift = null;
+  form.reset();
+  form.classList.add("hidden");
+  for (const id of ["#shift-close-done", "#shift-close-empty"]) $(id).classList.add("hidden");
+  showText($("#shift-close-error"), "");
+  showText($("#shift-close-load-error"), "");
+  setDifference($("#shift-close-diff"), NaN);
+  try {
+    const shift = await api.currentShift();
+    if (stale()) return;
+    if (!shift) return $("#shift-close-empty").classList.remove("hidden");
+    closingShift = shift;
+    $("#shift-close-opened").textContent = formatDateTime(shift.opened_at);
+    $("#shift-close-opening").textContent = formatRupiah(shift.opening_cash);
+    $("#shift-close-cash").textContent = formatRupiah(cashSales(shift));
+    $("#shift-close-expected").textContent = formatRupiah(shift.expected_cash);
+    form.classList.remove("hidden");
+    $("#uang-laci").focus();
+  } catch (ex) {
+    if (!stale() && ex.status !== 401) showText($("#shift-close-load-error"), errorMessage(ex), "text-red-600");
+  }
+}
+
+function previewDifference() {
+  if (!closingShift) return;
+  const cash = parseRupiah($("#uang-laci").value);
+  setDifference($("#shift-close-diff"), cash === null ? NaN : cash - closingShift.expected_cash);
+}
+
+async function submitCloseShift(e) {
+  e.preventDefault();
+  if (!closingShift) return;
+  const err = $("#shift-close-error");
+  const v = { closingCash: e.target.closing_cash.value };
+  const errors = validateClose(v);
+  if (errors.length) return showText(err, errors.join(" "), "text-red-600");
+  const btn = $("#shift-close-submit");
+  btn.disabled = true;
+  try {
+    const closed = await api.closeShift(closingShift.id, closePayload(v).closing_cash);
+    closingShift = null;
+    $("#shift-done-expected").textContent = formatRupiah(closed.expected_cash);
+    $("#shift-done-closing").textContent = formatRupiah(closed.closing_cash);
+    setDifference($("#shift-done-diff"), closed.difference);
+    $("#shift-close-form").classList.add("hidden");
+    $("#shift-close-done").classList.remove("hidden");
+  } catch (ex) {
+    if (ex.status !== 401) showText(err, errorMessage(ex), "text-red-600");
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 document.addEventListener("click", (e) => {
   const goEl = e.target.closest("[data-go]");
   if (goEl) {
@@ -920,6 +1054,7 @@ document.addEventListener("click", (e) => {
 const REAL_FORMS = {
   "login-form": submitLogin, "user-form": saveUser, "cred-form": saveCredentials,
   "branch-form": saveBranch, "register-form": saveRegister, "product-search": searchProducts, "product-form": saveProduct,
+  "shift-open-form": submitOpenShift, "shift-close-form": submitCloseShift,
 };
 document.addEventListener("submit", (e) => {
   const handler = REAL_FORMS[e.target.id];
@@ -932,6 +1067,7 @@ $("#product-inactive").addEventListener("change", () => {
   loadProducts();
 });
 $("#p-cabang").addEventListener("change", loadMinimum);
+$("#uang-laci").addEventListener("input", previewDifference);
 
 $("#screen-count").textContent = String(SCREENS.length);
 window.addEventListener("hashchange", render);

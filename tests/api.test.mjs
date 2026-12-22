@@ -281,3 +281,43 @@ test("isi galat bukan JSON (mis. dari proxy) tetap menghasilkan ApiError", async
   const { api } = setup(() => reply(502, undefined));
   await assert.rejects(api.login("a", "b"), (e) => e instanceof ApiError && e.status === 502 && e.message === "");
 });
+
+test("shift: buka, baca shift berjalan, dan tutup memakai endpoint dan field server", async () => {
+  const shift = { id: 7, opening_cash: 500000, expected_cash: 500000 };
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(200, shift)));
+  await api.login("ryan", "rahasia123");
+  assert.deepEqual(await api.currentShift(), shift);
+  await api.openShift(3, 500000);
+  await api.closeShift(7, 498000);
+  assert.equal(calls[1].url, "http://x/api/shifts/current");
+  assert.equal(calls[1].method, "GET");
+  assert.equal(calls[2].url, "http://x/api/shifts");
+  assert.equal(calls[2].method, "POST");
+  assert.deepEqual(calls[2].body, { register_id: 3, opening_cash: 500000 });
+  assert.equal(calls[3].url, "http://x/api/shifts/7/close");
+  assert.deepEqual(calls[3].body, { closing_cash: 498000 });
+  assert.equal(calls[3].headers.Authorization, "Bearer tok.sig");
+});
+
+test("shift: 404 pada shift berjalan berarti belum ada shift (null); galat lain tetap dilempar", async () => {
+  let status = 404;
+  const { api, storage } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(status, { error: "tidak ada shift terbuka" })));
+  await api.login("ryan", "rahasia123");
+  assert.equal(await api.currentShift(), null);
+  status = 500;
+  await assert.rejects(api.currentShift(), (e) => e instanceof ApiError && e.status === 500);
+  status = 401;
+  await assert.rejects(api.currentShift(), (e) => e.status === 401);
+  assert.equal(storage.getItem(SESSION_KEY), null);
+});
+
+test("shift: 409 dari server (transaksi ditahan, mesin dipakai) menampilkan pesan server; id di path di-encode", async () => {
+  const { api, calls } = setup((url) => (url.endsWith("/login") ? loginOk() : reply(409, { error: "masih ada transaksi ditahan di shift ini" })));
+  await api.login("ryan", "rahasia123");
+  await assert.rejects(api.closeShift("7/../../auth/logout", 1), (e) => {
+    assert.equal(e.status, 409);
+    assert.equal(errorMessage(e), "masih ada transaksi ditahan di shift ini");
+    return true;
+  });
+  assert.equal(calls[1].url, "http://x/api/shifts/7%2F..%2F..%2Fauth%2Flogout/close");
+});
