@@ -30,6 +30,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.Handle("POST /api/sales/hold", h.auth.Require(auth.PermSaleHold, http.HandlerFunc(h.hold)))
 	mux.Handle("GET /api/sales/held", h.auth.Require(auth.PermSaleHold, http.HandlerFunc(h.held)))
 	mux.Handle("POST /api/sales/{id}/pay", h.auth.Require(auth.PermSaleCreate, http.HandlerFunc(h.pay)))
+	mux.Handle("POST /api/sales/{id}/void", h.auth.Require(auth.PermVoidRequest, h.reverse(auth.ActionVoid)))
+	mux.Handle("POST /api/sales/{id}/refund", h.auth.Require(auth.PermVoidRequest, h.reverse(auth.ActionRefund)))
 	mux.Handle("GET /api/sales/{id}", h.auth.Require(auth.PermHistoryView, http.HandlerFunc(h.get)))
 	mux.Handle("GET /api/sales", h.auth.Require(auth.PermHistoryView, http.HandlerFunc(h.list)))
 }
@@ -88,6 +90,31 @@ func (h *Handler) pay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, sl)
+}
+
+// reverse melayani void/refund oleh Kasir atas transaksinya sendiri di shift terbuka. Kasir tidak bisa
+// membatalkan sendirian: wajib membawa approval_token Kepala Toko untuk transaksi dan aksi yang sama.
+func (h *Handler) reverse(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		id, ok := pathID(w, r)
+		if !ok {
+			return
+		}
+		u, _ := auth.UserFrom(r.Context())
+		var in ReverseInput
+		if !decode(w, r, &in) {
+			return
+		}
+		sl, err := h.svc.Reverse(id, u.ID, action, in, func() (int64, error) {
+			sup, err := h.auth.ConsumeApproval(in.ApprovalToken, u, action, id)
+			return sup.ID, err
+		})
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, sl)
+	}
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
@@ -191,8 +218,11 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, ErrNotOwner):
 		writeError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, ErrNoOpenShift), errors.Is(err, ErrNotHeld):
+	case errors.Is(err, ErrNoOpenShift), errors.Is(err, ErrNotHeld), errors.Is(err, ErrNotCompleted), errors.Is(err, ErrShiftClosed):
 		writeError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, auth.ErrInvalidToken):
+		// 403 (bukan 401) agar klien tidak mengira sesi kasir berakhir.
+		writeError(w, http.StatusForbidden, "persetujuan supervisor tidak valid, kedaluwarsa, atau sudah dipakai")
 	case errors.Is(err, ErrProductUnavailable):
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	default:

@@ -16,6 +16,8 @@ var (
 	ErrNotOwner           = errors.New("transaksi ini milik kasir lain")
 	ErrNotHeld            = errors.New("transaksi tidak berstatus ditahan")
 	ErrProductUnavailable = errors.New("produk tidak ditemukan atau tidak aktif")
+	ErrNotCompleted       = errors.New("transaksi tidak berstatus selesai")
+	ErrShiftClosed        = errors.New("shift transaksi sudah ditutup; void/refund hanya untuk shift terbuka")
 )
 
 // Status transaksi (nilai kolom transaksi.status).
@@ -266,6 +268,72 @@ func payRefused(q queryer, id, cashierID int64) error {
 		return ErrNotHeld
 	}
 	return ErrNoOpenShift
+}
+
+// Reversible memeriksa (tanpa mengubah apa pun) bahwa transaksi boleh di-void/refund oleh kasir:
+// milik kasir itu, berstatus selesai, dan shiftnya masih terbuka. Kas shift yang diharapkan dihitung dari
+// transaksi selesai, jadi shift yang sudah ditutup tidak boleh berubah selisihnya.
+func (s *Store) Reversible(id, cashierID int64) error { return reversible(s.db, id, cashierID) }
+
+func reversible(q queryer, id, cashierID int64) error {
+	var owner int64
+	var status string
+	var open bool
+	err := q.QueryRow(`SELECT t.kasir_id, t.status, sh.ditutup_pada IS NULL
+		FROM transaksi t JOIN shift sh ON sh.id = t.shift_id WHERE t.id = ?`, id).Scan(&owner, &status, &open)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return ErrNotFound
+	case err != nil:
+		return err
+	case owner != cashierID:
+		return ErrNotOwner
+	case status != StatusCompleted:
+		return ErrNotCompleted
+	case !open:
+		return ErrShiftClosed
+	}
+	return nil
+}
+
+// Reverse mengubah transaksi selesai milik kasir menjadi status (void atau refund) dalam satu transaksi
+// basis data: status, catatan void_refund (pengaju kasir, penyetuju supervisor), dan stok yang kembali
+// ke cabang. Pengembalian stok dicatat sebagai mutasi 'refund' (jenis void belum ada di skema mutasi).
+func (s *Store) Reverse(id, cashierID int64, status, reason string, supervisorID int64) (Sale, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Sale{}, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE transaksi SET status = ? WHERE id = ? AND kasir_id = ? AND status = ?
+		AND EXISTS (SELECT 1 FROM shift s WHERE s.id = transaksi.shift_id AND s.ditutup_pada IS NULL)`,
+		status, id, cashierID, StatusCompleted)
+	if err != nil {
+		return Sale{}, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return Sale{}, err
+	} else if n == 0 {
+		if err := reversible(tx, id, cashierID); err != nil {
+			return Sale{}, err
+		}
+		return Sale{}, ErrNotCompleted
+	}
+	if _, err := tx.Exec(`INSERT INTO void_refund (transaksi_id, jenis, alasan, diajukan_oleh, disetujui_oleh)
+		VALUES (?, ?, ?, ?, ?)`, id, status, reason, cashierID, supervisorID); err != nil {
+		return Sale{}, err
+	}
+	if _, err := tx.Exec(`INSERT INTO stok (cabang_id, produk_id, jumlah)
+		SELECT t.cabang_id, i.produk_id, i.jumlah FROM transaksi_item i JOIN transaksi t ON t.id = i.transaksi_id
+		WHERE t.id = ? ON CONFLICT (cabang_id, produk_id) DO UPDATE SET jumlah = stok.jumlah + excluded.jumlah`, id); err != nil {
+		return Sale{}, err
+	}
+	if _, err := tx.Exec(`INSERT INTO mutasi_stok (cabang_id, produk_id, jenis, jumlah, referensi, pengguna_id)
+		SELECT t.cabang_id, i.produk_id, 'refund', i.jumlah, t.nomor, ?
+		FROM transaksi_item i JOIN transaksi t ON t.id = i.transaksi_id WHERE t.id = ?`, cashierID, id); err != nil {
+		return Sale{}, err
+	}
+	return s.committed(tx, id, nil)
 }
 
 func (s *Store) committed(tx *sql.Tx, id int64, change *int64) (Sale, error) {
