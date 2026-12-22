@@ -111,7 +111,7 @@ func TestReverseButuhPersetujuanYangCocok(t *testing.T) {
 		}
 	}
 
-	e.want(e.as("kasir", "POST", path, m{"reason": "x"}), http.StatusBadRequest)                          // tanpa token
+	e.want(e.as("kasir", "POST", path, m{"reason": "x"}), http.StatusBadRequest)                            // tanpa token
 	e.want(e.as("kasir", "POST", path, m{"approval_token": "ngawur", "reason": "x"}), http.StatusForbidden) // token palsu
 	unchanged("token palsu")
 

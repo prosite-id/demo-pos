@@ -132,7 +132,7 @@ func (s *Service) Reverse(id, cashierID int64, action string, in ReverseInput, a
 	return s.store.Reverse(id, cashierID, status, reason, supervisorID)
 }
 
-func (s *Service) Sale(id int64) (Sale, error)           { return s.store.Sale(id) }
+func (s *Service) Sale(id int64) (Sale, error)            { return s.store.Sale(id) }
 func (s *Service) Held(cashierID int64) ([]Sale, error)   { return s.store.Held(cashierID) }
 func (s *Service) List(f ListFilter) ([]Sale, int, error) { return s.store.List(f) }
 

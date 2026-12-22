@@ -130,7 +130,8 @@ func (h *Handler) updateProduct(w http.ResponseWriter, r *http.Request) {
 	if in.ChangesPrice() && !requirePerm(w, r, auth.PermPriceManage) {
 		return
 	}
-	p, err := h.svc.UpdateProduct(id, in)
+	u, _ := auth.UserFrom(r.Context())
+	p, err := h.svc.UpdateProduct(id, u.ID, in)
 	if err != nil {
 		writeServiceError(w, err)
 		return

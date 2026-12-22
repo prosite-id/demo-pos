@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+
+	"app/internal/audit"
 )
 
 var (
@@ -130,6 +132,7 @@ func (s *Store) Receive(branchID, userID int64, supplierID *int64, reference str
 			return Receipt{}, ErrSupplierUnavailable
 		}
 	}
+	logged := make([]audit.ReceiptItem, 0, len(lines))
 	for _, l := range lines {
 		var previous int64
 		err := tx.QueryRow(`SELECT harga_beli FROM produk WHERE id = ? AND aktif = 1`, l.ProductID).Scan(&previous)
@@ -156,9 +159,14 @@ func (s *Store) Receive(branchID, userID int64, supplierID *int64, reference str
 			l.ProductID, l.Quantity, id); err != nil {
 			return Receipt{}, err
 		}
+		logged = append(logged, audit.ReceiptItem{ProductID: l.ProductID, Quantity: l.Quantity, UnitCost: l.UnitCost, PreviousCost: previous})
 	}
 	rc, err := receipt(tx, id)
 	if err != nil {
+		return Receipt{}, err
+	}
+	if err := audit.RecordReceipt(tx, branchID, userID, id, audit.ReceiptDetail{
+		Number: rc.Number, SupplierID: rc.SupplierID, Reference: rc.Reference, Items: logged}); err != nil {
 		return Receipt{}, err
 	}
 	return rc, tx.Commit()
@@ -285,6 +293,11 @@ func (s *Store) CountStock(branchID, userID int64, lines []OpnameLine) ([]Opname
 		}
 		o, err := scanOpname(tx.QueryRow(opnameSelect+` WHERE o.id = ?`, id))
 		if err != nil {
+			return nil, err
+		}
+		if err := audit.Record(tx, audit.Entry{Action: audit.ActionOpname, BranchID: branchID, UserID: userID,
+			Entity: audit.EntityOpname, EntityID: id, Detail: audit.OpnameDetail{
+				ProductID: o.ProductID, System: o.SystemQuantity, Physical: o.PhysicalQuantity, Difference: o.Difference}}); err != nil {
 			return nil, err
 		}
 		out = append(out, o)

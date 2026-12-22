@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 
+	"app/internal/audit"
 	"app/internal/auth"
 )
 
@@ -120,6 +121,7 @@ func (s *Store) Transfer(fromID, toID, userID int64, lines []TransferLine) (Tran
 	if _, err := tx.Exec(`UPDATE transfer_cabang SET nomor = printf('TF-%d-%06d', dari_cabang_id, id) WHERE id = ?`, id); err != nil {
 		return Transfer{}, err
 	}
+	logged := make([]audit.TransferItem, 0, len(lines))
 	for _, l := range lines {
 		var ok int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM produk WHERE id = ? AND aktif = 1`, l.ProductID).Scan(&ok); err != nil {
@@ -157,9 +159,15 @@ func (s *Store) Transfer(fromID, toID, userID int64, lines []TransferLine) (Tran
 			l.ProductID, l.Quantity, id); err != nil {
 			return Transfer{}, err
 		}
+		logged = append(logged, audit.TransferItem{ProductID: l.ProductID, Quantity: l.Quantity})
 	}
 	t, err := transfer(tx, id)
 	if err != nil {
+		return Transfer{}, err
+	}
+	if err := audit.Record(tx, audit.Entry{Action: audit.ActionTransfer, BranchID: fromID, UserID: userID,
+		Entity: audit.EntityTransfer, EntityID: id, Detail: audit.TransferDetail{
+			Number: t.Number, FromBranchID: fromID, ToBranchID: toID, Items: logged}}); err != nil {
 		return Transfer{}, err
 	}
 	return t, tx.Commit()

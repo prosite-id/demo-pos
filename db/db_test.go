@@ -37,8 +37,25 @@ func TestMigrateIdempoten(t *testing.T) {
 	if err := conn.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
-	if n != 8 {
-		t.Fatalf("schema_migrations berisi %d baris, diharapkan 8", n)
+	if n != 9 {
+		t.Fatalf("schema_migrations berisi %d baris, diharapkan 9", n)
+	}
+}
+
+func TestLogAktivitasHanyaBertambah(t *testing.T) {
+	conn := bukaTest(t)
+	siapkanDuaCabang(t, conn)
+	mustExec(t, conn, `INSERT INTO log_aktivitas (id, aksi, cabang_id, pengguna_id, entitas, entitas_id, rincian)
+		VALUES (1, 'stok.opname', 1, 11, 'stok_opname', 1, '{"selisih":-2}')`)
+	mustExec(t, conn, `INSERT INTO log_aktivitas (aksi, pengguna_id, entitas, entitas_id) VALUES ('harga.ubah', 30, 'produk', 1)`)
+
+	tolak(t, conn, "ubah log", `UPDATE log_aktivitas SET aksi = 'stok.transfer' WHERE id = 1`)
+	tolak(t, conn, "hapus log", `DELETE FROM log_aktivitas WHERE id = 1`)
+	tolak(t, conn, "rincian bukan JSON", `INSERT INTO log_aktivitas (aksi, pengguna_id, entitas, entitas_id, rincian) VALUES ('a', 30, 'produk', 1, 'bukan json')`)
+	tolak(t, conn, "pengguna tidak ada", `INSERT INTO log_aktivitas (aksi, pengguna_id, entitas, entitas_id) VALUES ('a', 99, 'produk', 1)`)
+	var n int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM log_aktivitas`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("log harus tetap 2 baris: n=%d err=%v", n, err)
 	}
 }
 

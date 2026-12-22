@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"app/db"
+	"app/internal/audit"
 	"app/internal/auth"
 	"app/internal/branch"
 	"app/internal/product"
@@ -52,7 +53,7 @@ func TestMuxRoutes(t *testing.T) {
 	mux := newMux(svc, branch.NewService(branch.NewStore(conn)), product.NewService(product.NewStore(conn)),
 		shift.NewService(shift.NewStore(conn)), sale.NewService(sale.NewStore(conn)), stock.NewService(stock.NewStore(conn)),
 		purchase.NewService(purchase.NewStore(conn)), promo.NewService(promo.NewStore(conn)),
-			report.NewService(report.NewStore(conn)))
+		report.NewService(report.NewStore(conn)), audit.NewService(audit.NewStore(conn)))
 	for path, want := range map[string]int{
 		"/healthz": http.StatusOK, "/api/auth/me": http.StatusUnauthorized, "/api/users": http.StatusUnauthorized,
 		"/api/branches": http.StatusUnauthorized, "/api/registers/1": http.StatusUnauthorized,
@@ -64,7 +65,8 @@ func TestMuxRoutes(t *testing.T) {
 		"/api/suppliers":    http.StatusUnauthorized, "/api/suppliers/1": http.StatusUnauthorized,
 		"/api/purchases": http.StatusUnauthorized, "/api/purchases/1": http.StatusUnauthorized,
 		"/api/promos": http.StatusUnauthorized, "/api/promos/active": http.StatusUnauthorized, "/api/promos/1": http.StatusUnauthorized,
-			"/api/reports/sales": http.StatusUnauthorized, "/api/reports/sales/export": http.StatusUnauthorized,
+		"/api/reports/sales": http.StatusUnauthorized, "/api/reports/sales/export": http.StatusUnauthorized,
+		"/api/audit-logs": http.StatusUnauthorized,
 	} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))

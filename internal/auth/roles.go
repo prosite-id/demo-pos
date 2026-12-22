@@ -34,6 +34,7 @@ const (
 	PermUserManage    Permission = "user.manage"
 	PermSettings      Permission = "settings.manage"
 	PermBranchManage  Permission = "branch.manage"
+	PermAuditView     Permission = "audit.view"
 )
 
 // Kasir sengaja tidak punya hak menghapus transaksi atau mengubah harga manual.
@@ -51,7 +52,7 @@ var rolePermissions = map[Role]map[Permission]bool{
 	RoleOwner: set(
 		PermReceiptPrint, PermHistoryView, PermStockView, PermPurchase,
 		PermDashboard, PermProductManage, PermPriceManage, PermPromoManage,
-		PermReportView, PermUserManage, PermSettings, PermBranchManage,
+		PermReportView, PermUserManage, PermSettings, PermBranchManage, PermAuditView,
 	),
 }
 
@@ -90,5 +91,5 @@ var allPermissions = []Permission{
 	PermReceiptPrint, PermHistoryView, PermVoidRequest, PermVoidApprove,
 	PermStockView, PermStockReceive, PermStockOpname, PermStockTransfer,
 	PermPurchase, PermDashboard, PermProductManage, PermPriceManage,
-	PermPromoManage, PermReportView, PermUserManage, PermSettings, PermBranchManage,
+	PermPromoManage, PermReportView, PermUserManage, PermSettings, PermBranchManage, PermAuditView,
 }
