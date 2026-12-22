@@ -1,4 +1,4 @@
-import { APP_NAME, ROLES, HOME, SCREENS, byId, canAccess, navFor } from "./screens.mjs";
+import { APP_NAME, ROLES, HOME, SCREENS, byId, canAccess, isHidden, navFor } from "./screens.mjs";
 
 const ROLE_KEY = "pos-modern-role";
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -45,12 +45,10 @@ function render() {
   $("#denied").classList.toggle("hidden", allowed);
   $$("section[data-screen]").forEach((el) => el.classList.toggle("hidden", !allowed || el.dataset.screen !== id));
 
-  // Elemen yang hanya untuk peran tertentu (mis. tombol persetujuan hanya Kepala Toko).
-  $$("[data-only]").forEach((el) => el.classList.toggle("hidden", !role || !el.dataset.only.split(" ").includes(role)));
-  // Tombol alur ke layar yang tidak boleh diakses peran ini disembunyikan.
-  $$("[data-go]").forEach((el) => {
-    const hide = el.dataset.go !== "login" && !canAccess(role, el.dataset.go);
-    el.classList.toggle("hidden", hide);
+  // data-only: elemen khusus peran tertentu (mis. PIN dan tombol setujui hanya Kepala Toko).
+  // data-go: tombol alur ke layar yang tidak boleh diakses peran ini disembunyikan.
+  $$("[data-only], [data-go]").forEach((el) => {
+    el.classList.toggle("hidden", isHidden(role, { only: el.dataset.only, go: el.dataset.go }));
   });
 
   $("#role-badge").textContent = role ? ROLES[role] : "Belum masuk";
@@ -69,8 +67,18 @@ document.addEventListener("click", (e) => {
     go(goEl.dataset.go);
     return;
   }
+  if (e.target.closest("[data-logout]")) {
+    sessionStorage.removeItem(ROLE_KEY);
+    go("login");
+    return;
+  }
+  if (e.target.closest("[data-print]")) {
+    window.print();
+    return;
+  }
   const roleBtn = e.target.closest("[data-login-role]");
   if (roleBtn) {
+    // Mockup: peran dipilih langsung tanpa verifikasi nama/PIN. Backend wajib memverifikasi dan menegakkan hak akses.
     sessionStorage.setItem(ROLE_KEY, roleBtn.dataset.loginRole);
     go(HOME[roleBtn.dataset.loginRole]);
     return;
@@ -86,11 +94,6 @@ document.addEventListener("click", (e) => {
     $$("[data-pay-method]").forEach((b) => b.classList.toggle("btn-primary", b === method));
     $$("[data-pay-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.payPanel !== method.dataset.payMethod));
   }
-});
-
-$("#logout").addEventListener("click", () => {
-  sessionStorage.removeItem(ROLE_KEY);
-  go("login");
 });
 
 // Mockup: formulir tidak dikirim ke server.

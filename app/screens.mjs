@@ -55,6 +55,15 @@ export function canAccess(role, id) {
   return Boolean(s && role && s.roles.includes(role));
 }
 
+// Apakah elemen mockup disembunyikan untuk peran ini?
+// only: daftar peran dipisah spasi (data-only); go: layar tujuan tombol (data-go).
+// Hanya menyembunyikan UI; hak akses sebenarnya wajib ditegakkan di server saat backend terhubung.
+export function isHidden(role, { only, go } = {}) {
+  if (only && !(role && only.split(" ").includes(role))) return true;
+  if (go && go !== "login" && !canAccess(role, go)) return true;
+  return false;
+}
+
 export function navFor(role) {
   return SCREENS.filter((s) => s.nav && canAccess(role, s.id));
 }

@@ -52,7 +52,7 @@
     </div>
     <div class="flex items-center gap-2">
       <span id="role-badge" class="badge b-ok"></span>
-      <button id="logout" class="btn hidden !py-1.5 !px-3 text-xs">Keluar</button>
+      <button id="logout" data-logout class="btn hidden !py-1.5 !px-3 text-xs">Keluar</button>
     </div>
   </header>
 
@@ -191,7 +191,7 @@
     <div class="card space-y-3">
       <p class="lbl">Lebar kertas</p>
       <div class="flex gap-2"><button type="button" data-receipt-width="58" class="btn">58 mm</button><button type="button" data-receipt-width="80" class="btn btn-primary">80 mm</button></div>
-      <button type="button" class="btn w-full" onclick="window.print()">Cetak Struk</button>
+      <button type="button" data-print class="btn w-full">Cetak Struk</button>
       <button data-go="penjualan" class="btn btn-primary w-full">Transaksi Baru</button>
       <button data-go="riwayat" class="btn w-full">Lihat Riwayat</button>
     </div>
@@ -236,7 +236,7 @@
     </dl>
     <div><label class="lbl" for="uang-laci">Uang di laci (hitung fisik, Rp)</label><input id="uang-laci" class="inp" inputmode="numeric" value="1.740.000" /></div>
     <p class="flex justify-between text-sm font-bold text-red-600"><span>Selisih</span><span>− Rp 5.000</span></p>
-    <button data-go="login" class="btn btn-primary w-full">Tutup Shift & Keluar</button>
+    <button data-logout class="btn btn-primary w-full">Tutup Shift & Keluar</button>
   </form>
 </section>
 
@@ -247,8 +247,9 @@
     <div class="text-sm"><p class="font-bold">INV-0042 · Rp 97.375 · Tunai</p><p class="text-xs text-slate-500">22 Des 2026 10:05 · Kasir: Sari</p></div>
     <div class="grid grid-cols-2 gap-2"><label class="btn"><input type="radio" name="jenis" checked /> Void</label><label class="btn"><input type="radio" name="jenis" /> Refund</label></div>
     <div><label class="lbl" for="alasan">Alasan</label><select id="alasan" class="inp"><option>Salah input barang</option><option>Pelanggan batal</option><option>Barang rusak</option></select></div>
-    <div><label class="lbl" for="pin-spv">PIN supervisor</label><input id="pin-spv" class="inp" type="password" inputmode="numeric" maxlength="6" placeholder="••••••" /></div>
-    <div class="flex gap-2"><button data-go="riwayat" type="button" class="btn">Batal</button><button data-go="riwayat" class="btn btn-danger flex-1">Setujui & Proses</button></div>
+    <p data-only="kasir" class="text-xs text-slate-500">Pengajuan akan masuk ke antrean Kepala Toko. Void/refund baru diproses setelah disetujui.</p>
+    <div data-only="kepala_toko"><label class="lbl" for="pin-spv">PIN supervisor</label><input id="pin-spv" class="inp" type="password" inputmode="numeric" maxlength="6" placeholder="••••••" /></div>
+    <div class="flex gap-2"><button data-go="riwayat" type="button" class="btn">Batal</button><button data-only="kasir" data-go="riwayat" class="btn btn-primary flex-1">Ajukan</button><button data-only="kepala_toko" data-go="riwayat" class="btn btn-danger flex-1">Setujui & Proses</button></div>
   </form>
   <div data-only="kepala_toko" class="card mt-4">
     <h3 class="font-extrabold mb-2">Antrean persetujuan</h3>

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { APP_NAME, HOME, ROLES, SCREENS, byId, canAccess, navFor } from "../app/screens.mjs";
+import { APP_NAME, HOME, ROLES, SCREENS, byId, canAccess, isHidden, navFor } from "../app/screens.mjs";
 
 const html = readFileSync(new URL("../app/index.html", import.meta.url), "utf8");
 const sections = Object.fromEntries(
@@ -85,6 +85,42 @@ test("layar yang dapat dibuka kasir tidak punya input harga atau tombol hapus tr
     assert.doesNotMatch(markup, /<input[^>]*name="harga/i, `${s.id}: input harga`);
     assert.doesNotMatch(markup, /<button[^>]*>\s*(hapus|delete)/i, `${s.id}: tombol hapus`);
   }
+});
+
+test("isHidden: data-only dan data-go digabung dan tidak saling menimpa", () => {
+  assert.equal(isHidden("kasir", { only: "kepala_toko" }), true);
+  assert.equal(isHidden("kepala_toko", { only: "kepala_toko" }), false);
+  assert.equal(isHidden(null, { only: "kasir" }), true);
+  assert.equal(isHidden("kasir", { only: "kasir", go: "stok" }), true);
+  assert.equal(isHidden("kasir", { only: "kasir", go: "riwayat" }), false);
+  assert.equal(isHidden("owner", { go: "persetujuan" }), true);
+  assert.equal(isHidden(null, { go: "login" }), false);
+  assert.equal(isHidden("kasir", {}), false);
+});
+
+test("void/refund: Kasir hanya mengajukan; PIN supervisor dan tombol setujui khusus Kepala Toko", () => {
+  const p = sections.persetujuan;
+  assert.match(p, /<button data-only="kasir"[^>]*>Ajukan<\/button>/);
+  assert.match(p, /<button data-only="kepala_toko"[^>]*>Setujui/);
+  assert.match(p, /<div data-only="kepala_toko"><label[^>]*>PIN supervisor<\/label><input id="pin-spv"/);
+  // Tidak ada tombol setujui atau kolom PIN lain di luar elemen khusus Kepala Toko.
+  assert.equal([...p.matchAll(/Setujui/g)].length, 1);
+  assert.equal([...p.matchAll(/id="pin-spv"/g)].length, 1);
+  for (const role of ["kasir", "owner", null]) {
+    assert.equal(isHidden(role, { only: "kepala_toko" }), true, String(role));
+  }
+});
+
+test("Tutup Shift dan tombol Keluar menghapus sesi (data-logout), bukan sekadar pindah ke login", () => {
+  assert.match(sections["tutup-shift"], /<button data-logout /);
+  assert.doesNotMatch(sections["tutup-shift"], /data-go="login"/);
+  assert.match(html, /<button id="logout" data-logout /);
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(app, /\[data-logout\][\s\S]*?sessionStorage\.removeItem\(ROLE_KEY\)/);
+});
+
+test("tanpa handler inline (onclick dan sejenisnya) agar CSP ketat memungkinkan", () => {
+  assert.doesNotMatch(html, /\son[a-z]+\s*=\s*["']/i);
 });
 
 test("pembayaran: tunai, QRIS, transfer dengan nomor referensi; tanpa kartu", () => {
