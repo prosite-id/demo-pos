@@ -22,47 +22,78 @@ const rootDir = () => ["dist", "app", ".", "prototipe"].find((d) => existsSync(p
 // Opsional: teruskan /api/* ke server Go (mis. http://localhost:8080) agar login bisa dicoba di pratinjau.
 const API_PROXY_URL = (process.env.API_PROXY_URL || "").replace(/\/+$/, "");
 const MAX_API_BODY = 1 << 16;
+const API_TIMEOUT_MS = Number(process.env.API_PROXY_TIMEOUT_MS) || 15000;
+
+function sendJson(res, status, body) {
+  if (res.headersSent || res.destroyed) return; // klien sudah putus atau jawaban sudah terkirim
+  res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(body));
+}
+
+// Path dinormalisasi seperti yang dilakukan fetch (segmen "." dan ".." termasuk bentuk ter-encode),
+// lalu hanya path di bawah /api/ yang boleh diteruskan. Mengembalikan null bila tidak sah.
+function upstreamPath(rawUrl) {
+  try {
+    const u = new URL(rawUrl, "http://pratinjau.invalid");
+    return u.pathname.startsWith("/api/") ? u.pathname + u.search : null;
+  } catch {
+    return null;
+  }
+}
 
 async function proxyApi(req, res) {
-  const chunks = [];
-  let size = 0;
-  for await (const c of req) {
-    size += c.length;
-    if (size > MAX_API_BODY) {
-      res.writeHead(413, { "content-type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify({ error: "isi permintaan terlalu besar" }));
-      return;
-    }
-    chunks.push(c);
-  }
-  // X-Forwarded-For ditimpa (bukan ditambah) agar klien tidak bisa memalsukan IP untuk pembatasan login.
-  const headers = { "x-forwarded-for": req.socket.remoteAddress ?? "" };
-  for (const h of ["authorization", "content-type", "accept"]) if (req.headers[h]) headers[h] = req.headers[h];
   try {
-    const upstream = await fetch(API_PROXY_URL + req.url, {
-      method: req.method,
-      headers,
-      body: ["GET", "HEAD"].includes(req.method) ? undefined : Buffer.concat(chunks),
-    });
+    const target = upstreamPath(req.url);
+    if (!target) return sendJson(res, 404, { error: "Path API tidak ditemukan." });
+    const chunks = [];
+    let size = 0;
+    for await (const c of req) {
+      size += c.length;
+      if (size > MAX_API_BODY) return sendJson(res, 413, { error: "isi permintaan terlalu besar" });
+      chunks.push(c);
+    }
+    // X-Forwarded-For ditimpa (bukan ditambah) agar klien tidak bisa memalsukan IP untuk pembatasan login.
+    const headers = { "x-forwarded-for": req.socket.remoteAddress ?? "" };
+    for (const h of ["authorization", "content-type", "accept"]) if (req.headers[h]) headers[h] = req.headers[h];
+    let upstream;
+    let payload;
+    try {
+      upstream = await fetch(API_PROXY_URL + target, {
+        method: req.method,
+        headers,
+        body: ["GET", "HEAD"].includes(req.method) ? undefined : Buffer.concat(chunks),
+        signal: AbortSignal.timeout(API_TIMEOUT_MS), // berlaku juga saat membaca isi jawaban
+      });
+      payload = Buffer.from(await upstream.arrayBuffer());
+    } catch {
+      return sendJson(res, 502, { error: "Server API tidak terjangkau." });
+    }
     const out = {};
     for (const h of ["content-type", "retry-after"]) if (upstream.headers.has(h)) out[h] = upstream.headers.get(h);
+    if (res.headersSent || res.destroyed) return;
     res.writeHead(upstream.status, out);
-    res.end(Buffer.from(await upstream.arrayBuffer()));
+    res.end(payload);
   } catch {
-    res.writeHead(502, { "content-type": "application/json; charset=utf-8" });
-    res.end(JSON.stringify({ error: "Server API tidak terjangkau." }));
+    // mis. klien memutus koneksi saat mengirim isi permintaan
+    sendJson(res, 400, { error: "Permintaan tidak dapat dibaca." });
   }
 }
 
 createServer((req, res) => {
-  const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
+  } catch {
+    res.writeHead(400).end("Bad Request"); // persen-encoding rusak
+    return;
+  }
   if (urlPath === "/healthz") {
     res.writeHead(200, { "content-type": "text/plain" });
     res.end("ok");
     return;
   }
   if (API_PROXY_URL && urlPath.startsWith("/api/")) {
-    proxyApi(req, res);
+    proxyApi(req, res).catch(() => res.destroy());
     return;
   }
   if (urlPath === "/api" || urlPath.startsWith("/api/")) {
