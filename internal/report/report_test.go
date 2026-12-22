@@ -145,7 +145,10 @@ type line struct{ product, qty, discount int64 }
 func (e *env) sale(branch, shift, cashier int64, status, at string, lines ...line) {
 	e.t.Helper()
 	var sub, disc int64
-	type priced struct{ line; sell, buy int64 }
+	type priced struct {
+		line
+		sell, buy int64
+	}
 	var ps []priced
 	for _, l := range lines {
 		var sell, buy int64

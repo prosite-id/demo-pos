@@ -169,7 +169,8 @@ func (s *Service) CreateProduct(in NewProduct) (Product, error) {
 	})
 }
 
-func (s *Service) UpdateProduct(id int64, p ProductPatch) (Product, error) {
+// UpdateProduct menerapkan patch p; userID adalah pelaku perubahan untuk log aktivitas harga.
+func (s *Service) UpdateProduct(id, userID int64, p ProductPatch) (Product, error) {
 	if p.Barcode == nil && p.Name == nil && p.Unit == nil && p.Category == nil && !p.ChangesPrice() {
 		return Product{}, ValidationError("isi minimal satu field yang diubah")
 	}
@@ -214,5 +215,5 @@ func (s *Service) UpdateProduct(id int64, p ProductPatch) (Product, error) {
 		}
 		sp.SellingPrice = p.SellingPrice
 	}
-	return s.store.UpdateProduct(id, sp)
+	return s.store.UpdateProduct(id, userID, sp)
 }

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 
+	"app/internal/audit"
 	"app/internal/stock"
 )
 
@@ -384,6 +385,7 @@ func (s *Store) Receive(id, branchID, userID int64, reference string, lines []Re
 	if _, err := tx.Exec(`UPDATE penerimaan SET nomor = printf('BM-%d-%06d', cabang_id, id) WHERE id = ?`, rid); err != nil {
 		return stock.Receipt{}, err
 	}
+	logged := make([]audit.ReceiptItem, 0, len(lines))
 	for _, l := range lines {
 		var ordered, received, price int64
 		err := tx.QueryRow(`SELECT jumlah, jumlah_diterima, harga_beli FROM pembelian_item
@@ -430,9 +432,22 @@ func (s *Store) Receive(id, branchID, userID int64, reference string, lines []Re
 			l.ProductID, l.Quantity, rid); err != nil {
 			return stock.Receipt{}, err
 		}
+		logged = append(logged, audit.ReceiptItem{ProductID: l.ProductID, Quantity: l.Quantity, UnitCost: cost, PreviousCost: previous})
 	}
 	if _, err := tx.Exec(`UPDATE pembelian SET status = 'diterima' WHERE id = ? AND NOT EXISTS
 		(SELECT 1 FROM pembelian_item WHERE pembelian_id = ? AND jumlah_diterima < jumlah)`, id, id); err != nil {
+		return stock.Receipt{}, err
+	}
+	detail := audit.ReceiptDetail{PurchaseID: &id, Items: logged}
+	var supplier sql.NullInt64
+	if err := tx.QueryRow(`SELECT nomor, supplier_id, referensi FROM penerimaan WHERE id = ?`, rid).
+		Scan(&detail.Number, &supplier, &detail.Reference); err != nil {
+		return stock.Receipt{}, err
+	}
+	if supplier.Valid {
+		detail.SupplierID = &supplier.Int64
+	}
+	if err := audit.RecordReceipt(tx, branchID, userID, rid, detail); err != nil {
 		return stock.Receipt{}, err
 	}
 	if err := tx.Commit(); err != nil {

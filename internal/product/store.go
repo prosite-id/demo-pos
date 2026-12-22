@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"app/internal/audit"
 )
 
 var (
@@ -179,21 +181,47 @@ type storePatch struct {
 	Barcode       string
 }
 
-// UpdateProduct mengubah kolom yang diisi dalam satu pernyataan UPDATE.
-func (s *Store) UpdateProduct(id int64, p storePatch) (Product, error) {
-	res, err := s.db.Exec(`UPDATE produk SET nama = COALESCE(?, nama), satuan = COALESCE(?, satuan),
-		kategori = COALESCE(?, kategori), harga_beli = COALESCE(?, harga_beli), harga_jual = COALESCE(?, harga_jual),
-		barcode = CASE WHEN ? THEN ? ELSE barcode END WHERE id = ?`,
-		p.Name, p.Unit, p.Category, p.PurchasePrice, p.SellingPrice, p.SetBarcode, nullable(p.Barcode), id)
+// UpdateProduct mengubah kolom yang diisi dalam satu transaksi basis data. Bila harga berubah, perubahan itu
+// (harga lama dan baru, pelaku userID) dicatat ke log aktivitas dalam transaksi yang sama. Pernyataan pertama
+// adalah penulisan (kunci tulis diambil di awal, tanpa SQLITE_BUSY saat upgrade) sekaligus pemeriksaan produk ada.
+func (s *Store) UpdateProduct(id, userID int64, p storePatch) (Product, error) {
+	tx, err := s.db.Begin()
 	if err != nil {
-		return Product{}, uniqueError(err)
+		return Product{}, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`UPDATE produk SET id = id WHERE id = ?`, id)
+	if err != nil {
+		return Product{}, err
 	}
 	if n, err := res.RowsAffected(); err != nil {
 		return Product{}, err
 	} else if n == 0 {
 		return Product{}, ErrNotFound
 	}
-	return s.Product(id)
+	var oldBuy, oldSell int64
+	if err := tx.QueryRow(`SELECT harga_beli, harga_jual FROM produk WHERE id = ?`, id).Scan(&oldBuy, &oldSell); err != nil {
+		return Product{}, err
+	}
+	if _, err := tx.Exec(`UPDATE produk SET nama = COALESCE(?, nama), satuan = COALESCE(?, satuan),
+		kategori = COALESCE(?, kategori), harga_beli = COALESCE(?, harga_beli), harga_jual = COALESCE(?, harga_jual),
+		barcode = CASE WHEN ? THEN ? ELSE barcode END WHERE id = ?`,
+		p.Name, p.Unit, p.Category, p.PurchasePrice, p.SellingPrice, p.SetBarcode, nullable(p.Barcode), id); err != nil {
+		return Product{}, uniqueError(err)
+	}
+	updated, err := scanProduct(tx.QueryRow(`SELECT `+productCols+` FROM produk WHERE id = ?`, id))
+	if err != nil {
+		return Product{}, err
+	}
+	pd := audit.PriceDetail{Source: "master",
+		PurchasePrice: audit.Diff(oldBuy, updated.PurchasePrice), SellingPrice: audit.Diff(oldSell, updated.SellingPrice)}
+	if pd.Changed() {
+		if err := audit.Record(tx, audit.Entry{Action: audit.ActionPrice, UserID: userID,
+			Entity: audit.EntityProduct, EntityID: id, Detail: pd}); err != nil {
+			return Product{}, err
+		}
+	}
+	return updated, tx.Commit()
 }
 
 // SetActive mengaktifkan/menonaktifkan produk. Produk tidak pernah dihapus karena dipakai riwayat transaksi.

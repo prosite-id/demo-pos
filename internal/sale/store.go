@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 
+	"app/internal/audit"
 	"app/internal/promo"
 )
 
@@ -333,6 +334,19 @@ func (s *Store) Reverse(id, cashierID int64, status, reason string, supervisorID
 	if _, err := tx.Exec(`INSERT INTO mutasi_stok (cabang_id, produk_id, jenis, jumlah, referensi, pengguna_id)
 		SELECT t.cabang_id, i.produk_id, 'refund', i.jumlah, t.nomor, ?
 		FROM transaksi_item i JOIN transaksi t ON t.id = i.transaksi_id WHERE t.id = ?`, cashierID, id); err != nil {
+		return Sale{}, err
+	}
+	action := audit.ActionVoid
+	if status == StatusRefund {
+		action = audit.ActionRefund
+	}
+	d := audit.ReverseDetail{Reason: reason, ApprovedBy: supervisorID}
+	var branchID int64
+	if err := tx.QueryRow(`SELECT cabang_id, nomor, total FROM transaksi WHERE id = ?`, id).Scan(&branchID, &d.Number, &d.Total); err != nil {
+		return Sale{}, err
+	}
+	if err := audit.Record(tx, audit.Entry{Action: action, BranchID: branchID, UserID: cashierID,
+		Entity: audit.EntitySale, EntityID: id, Detail: d}); err != nil {
 		return Sale{}, err
 	}
 	return s.committed(tx, id, nil)
