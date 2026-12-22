@@ -13,6 +13,7 @@ const (
 	ActionOpname   = "stok.opname"
 	ActionTransfer = "stok.transfer"
 	ActionPrice    = "harga.ubah"
+	ActionImport   = "produk.impor"
 	ActionVoid     = "transaksi.void"
 	ActionRefund   = "transaksi.refund"
 )
@@ -142,6 +143,14 @@ type TransferDetail struct {
 	FromBranchID int64          `json:"dari_cabang_id"`
 	ToBranchID   int64          `json:"ke_cabang_id"`
 	Items        []TransferItem `json:"items"`
+}
+
+// ImportDetail adalah rincian aksi produk.impor (impor produk dan stok awal dari Excel/CSV).
+type ImportDetail struct {
+	Created      int `json:"produk_baru"`
+	Existing     int `json:"produk_sudah_ada"`
+	StockSet     int `json:"stok_awal_diisi"`
+	StockSkipped int `json:"stok_awal_dilewati"`
 }
 
 // ReverseDetail adalah rincian aksi transaksi.void dan transaksi.refund. UserID entri = kasir pengaju.
