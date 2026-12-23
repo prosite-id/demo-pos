@@ -1,5 +1,6 @@
 import { APP_NAME, ROLES, HOME, SCREENS, byId, isHidden, navFor, resolveScreen } from "./screens.mjs";
 import { ApiError, createApi, errorMessage } from "./api.mjs";
+import { ICON_STROKE_WIDTH, ICON_VIEWBOX, iconPaths } from "./nav-icons.mjs";
 import {
   MAX_ITEMS, METHODS, addToCart, cartCount, cartItems, cartTotal, cashShortcuts, changeFor, describeHeld, isBarcodeLike,
   lineTotal, paymentPayload, receiptLines, receiptPageCss, receiptPaperMm, removeFromCart, setQuantity, validatePayment,
@@ -80,6 +81,26 @@ function showText(el, text, cls = "") {
   if (cls) el.classList.add(cls);
 }
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function navIcon(id) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", ICON_VIEWBOX);
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", String(ICON_STROKE_WIDTH));
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", "nav-icon");
+  for (const d of iconPaths(id)) {
+    const path = document.createElementNS(SVG_NS, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
 function renderNav(role, active) {
   const nav = $("#nav");
   nav.replaceChildren();
@@ -95,8 +116,12 @@ function renderNav(role, active) {
     }
     const a = document.createElement("a");
     a.href = `#/${s.id}`;
-    a.textContent = s.title;
+    const label = document.createElement("span");
+    label.textContent = s.title;
+    a.append(navIcon(s.id), label);
+    a.title = s.title; // menu horizontal di HP bisa terpotong
     a.className = "nav-link" + (s.id === active ? " nav-active" : "");
+    if (s.id === active) a.setAttribute("aria-current", "page");
     nav.append(a);
   }
 }
