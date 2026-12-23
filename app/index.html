@@ -82,18 +82,52 @@
       </div>
 
 <!-- 01 MASUK -->
-<section data-screen="login" class="screen hidden max-w-md mx-auto">
-  <header class="text-center">
-    <p class="screen-tag">Layar 01 · Akses</p>
-    <h2>Masuk ke POS Modern</h2>
-    <p>Masukkan nama pengguna dan kata sandi akun Anda. Peran (Kasir, Kepala Toko, Owner) mengikuti akun.</p>
-  </header>
-  <form id="login-form" class="card space-y-4" novalidate>
-    <div><label class="lbl" for="login-user">Nama pengguna</label><input id="login-user" name="username" class="inp" placeholder="mis. sari.kasir" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="32" /></div>
-    <div><label class="lbl" for="login-pass">Kata sandi</label><input id="login-pass" name="password" class="inp" type="password" placeholder="Kata sandi" autocomplete="current-password" required maxlength="128" /></div>
-    <p id="login-error" class="text-sm font-semibold text-red-600 hidden" role="alert"></p>
-    <button id="login-submit" type="submit" class="btn btn-primary w-full">Masuk</button>
-  </form>
+<section data-screen="login" class="screen hidden max-w-4xl mx-auto sm:py-6 lg:py-12">
+  <div class="login-shell grid lg:grid-cols-5 rounded-3xl overflow-hidden border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
+    <div class="login-brand lg:col-span-2 relative overflow-hidden bg-gradient-to-br from-teal-700 via-teal-800 to-slate-900 text-white p-6 sm:p-8 lg:p-10 flex flex-col gap-5 lg:justify-between">
+      <div class="absolute -top-16 -right-16 w-48 h-48 rounded-full bg-white/10" aria-hidden="true"></div>
+      <div class="absolute -bottom-20 -left-10 w-56 h-56 rounded-full bg-teal-400/10" aria-hidden="true"></div>
+      <div class="relative flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl bg-white/15 ring-1 ring-white/30 flex items-center justify-center text-lg font-extrabold">P</div>
+        <p class="text-lg font-extrabold tracking-tight">POS Modern</p>
+      </div>
+      <div class="relative">
+        <p class="text-2xl sm:text-3xl font-extrabold leading-tight tracking-tight">Kasir cepat, stok terkendali, laporan jelas.</p>
+        <p class="mt-2 text-sm text-teal-100/90">Satu aplikasi untuk toko Anda, dari PC kasir sampai tablet Owner.</p>
+      </div>
+      <ul class="relative hidden sm:grid gap-2.5 text-sm text-teal-50">
+        <li class="flex items-center gap-2.5"><span class="w-1.5 h-1.5 rounded-full bg-teal-300" aria-hidden="true"></span>Scan barcode dan cetak struk 58/80 mm</li>
+        <li class="flex items-center gap-2.5"><span class="w-1.5 h-1.5 rounded-full bg-teal-300" aria-hidden="true"></span>Peringatan stok minimum dan pembelian ke supplier</li>
+        <li class="flex items-center gap-2.5"><span class="w-1.5 h-1.5 rounded-full bg-teal-300" aria-hidden="true"></span>Omzet, HPP, dan laba kotor dengan ekspor Excel/CSV</li>
+      </ul>
+    </div>
+    <div class="lg:col-span-3 p-6 sm:p-8 lg:p-12 flex flex-col justify-center">
+      <div class="mb-6">
+        <h2 class="!text-2xl sm:!text-3xl">Selamat datang</h2>
+        <p class="text-sm text-slate-500 mt-1.5">Masuk ke POS Modern dengan akun Anda. Peran (Kasir, Kepala Toko, Owner) mengikuti akun.</p>
+      </div>
+      <form id="login-form" class="space-y-5" novalidate>
+        <div>
+          <label class="lbl" for="login-user">Nama pengguna</label>
+          <div class="relative">
+            <svg class="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M10 10a4 4 0 100-8 4 4 0 000 8zm-7 7a7 7 0 0114 0H3z"/></svg>
+            <input id="login-user" name="username" class="inp login-inp !pl-10 !py-3" placeholder="mis. sari.kasir" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="32" />
+          </div>
+        </div>
+        <div>
+          <label class="lbl" for="login-pass">Kata sandi</label>
+          <div class="relative">
+            <svg class="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2h1a1 1 0 011 1v7a1 1 0 01-1 1H4a1 1 0 01-1-1v-7a1 1 0 011-1h1zm2 0h6V7a3 3 0 10-6 0v2z" clip-rule="evenodd"/></svg>
+            <input id="login-pass" name="password" class="inp login-inp !pl-10 !pr-16 !py-3" type="password" placeholder="Kata sandi" autocomplete="current-password" required maxlength="128" />
+            <button id="login-pass-toggle" data-toggle-password="login-pass" type="button" class="absolute right-2 top-1/2 -translate-y-1/2 px-2.5 py-1.5 rounded-lg text-xs font-bold text-teal-700 hover:bg-teal-50" aria-controls="login-pass" aria-pressed="false">Lihat</button>
+          </div>
+        </div>
+        <p id="login-error" class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm font-semibold text-red-600 hidden" role="alert"></p>
+        <button id="login-submit" type="submit" class="btn btn-primary w-full !py-3 text-base shadow-lg shadow-teal-700/20 disabled:opacity-60 disabled:cursor-wait">Masuk</button>
+      </form>
+      <p class="mt-6 text-center text-xs text-slate-400">Lupa kata sandi? Hubungi Owner atau pengelola aplikasi untuk mengatur ulang.</p>
+    </div>
+  </div>
 </section>
 
 <!-- 02 BUKA SHIFT -->

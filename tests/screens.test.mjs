@@ -114,6 +114,20 @@ test("layar Masuk memakai nama pengguna + kata sandi, bukan pilihan peran bebas"
   assert.doesNotMatch(html, /data-login-role/);
 });
 
+test("layar Masuk responsif dan punya tombol lihat/sembunyikan kata sandi yang dihubungkan app.js", () => {
+  const l = sections.login;
+  // Satu kolom di HP; panel merek dan formulir berdampingan mulai lg.
+  assert.match(l, /grid lg:grid-cols-5/);
+  assert.equal([...l.matchAll(/<form\b/g)].length, 1);
+  assert.match(l, /<button id="login-pass-toggle" data-toggle-password="login-pass" type="button"[^>]*aria-controls="login-pass" aria-pressed="false"/);
+  assert.match(l, /<p id="login-error"[^>]*role="alert"/);
+  // Kolom kata sandi tetap tersembunyi secara bawaan; hanya app.js yang mengubahnya.
+  assert.match(l, /<input id="login-pass" name="password"[^>]*type="password"/);
+  const app = readFileSync(new URL("../app/app.js", import.meta.url), "utf8");
+  assert.match(app, /e\.target\.closest\("\[data-toggle-password\]"\)/);
+  assert.match(app, /setPasswordVisible\(\$\("#login-pass"\), false\)/);
+});
+
 test("Pengaturan: kelola pengguna & peran hanya Owner, form tidak bersarang, semua peran bisa dipilih", () => {
   assert.deepEqual(byId("pengaturan").roles, ["owner"]);
   const p = sections.pengaturan;

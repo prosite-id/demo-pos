@@ -174,6 +174,8 @@ async function submitLogin(e) {
   }
   const btn = $("#login-submit");
   btn.disabled = true;
+  btn.textContent = "Memproses…";
+  showText(err, "");
   try {
     const user = await api.login(username, password);
     notice = "";
@@ -185,7 +187,18 @@ async function submitLogin(e) {
     showText(err, errorMessage(ex), "text-red-600");
   } finally {
     btn.disabled = false;
+    btn.textContent = "Masuk";
+    setPasswordVisible($("#login-pass"), false);
   }
+}
+
+// Tombol Lihat/Sembunyikan di samping kolom kata sandi; selalu kembali tersembunyi setelah masuk atau gagal.
+function setPasswordVisible(input, visible) {
+  input.type = visible ? "text" : "password";
+  const toggle = document.querySelector(`[data-toggle-password="${input.id}"]`);
+  if (!toggle) return;
+  toggle.textContent = visible ? "Sembunyi" : "Lihat";
+  toggle.setAttribute("aria-pressed", String(visible));
 }
 
 async function logout() {
@@ -3125,6 +3138,12 @@ document.addEventListener("click", (e) => {
   }
   if (e.target.closest("[data-print]")) {
     window.print();
+    return;
+  }
+  const pwToggle = e.target.closest("[data-toggle-password]");
+  if (pwToggle) {
+    const input = document.getElementById(pwToggle.dataset.togglePassword);
+    if (input) setPasswordVisible(input, input.type === "password");
     return;
   }
   const userBtn = e.target.closest("[data-user-action]");
