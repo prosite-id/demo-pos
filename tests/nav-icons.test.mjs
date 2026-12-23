@@ -24,11 +24,19 @@ test("data path ikon sah (hanya perintah dan angka SVG), ikon tebal dengan viewB
   assert.ok(iconPaths("tidak-ada").length > 0, "ikon cadangan");
 });
 
-test("menu samping bertema Valorant: latar gelap, aksen merah, ikon dibuat lewat DOM", () => {
-  assert.match(html, /--val-bg: #0f1923/);
-  assert.match(html, /--val-red: #ff4655/);
-  assert.match(html, /<aside class="side /);
-  assert.match(html, /\.nav-active, \.nav-active:hover \{ background: var\(--val-red\)/);
+test("menu samping selaras dengan tema situs (putih + teal) dan sudutnya membulat", () => {
+  const aside = html.match(/<aside class="([^"]*)"[^>]*>\s*<nav id="nav"/)?.[1] ?? "";
+  assert.match(aside, /\bbg-white\b/);
+  assert.match(aside, /\bborder-slate-200\b/);
+  assert.match(aside, /\brounded-2xl\b/);
+  const css = (name) => html.match(new RegExp(`\\.${name}(?:, [^{]+)? \\{([^}]*)\\}`))?.[1] ?? "";
+  assert.match(css("nav-link"), /rounded-xl/);
+  assert.match(css("nav-active"), /bg-teal-50 text-teal-700/);
+  // tema lama (Valorant) dan potongan sudut yang memotong outline fokus sudah dibuang
+  assert.doesNotMatch(html, /--val-|clip-path|#0f1923|#ff4655/);
+});
+
+test("ikon menu dibuat lewat DOM, bukan innerHTML", () => {
   assert.match(app, /createElementNS\(SVG_NS, "svg"\)/);
   assert.match(app, /setAttribute\("stroke", "currentColor"\)/);
   assert.match(app, /aria-current/);
