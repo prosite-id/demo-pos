@@ -36,6 +36,23 @@ test("menu samping selaras dengan tema situs (putih + teal) dan sudutnya membula
   assert.doesNotMatch(html, /--val-|clip-path|#0f1923|#ff4655/);
 });
 
+test("navigasi modern: ikon dalam kotak, menu aktif bertanda, bilah HP berbentuk pil tanpa scrollbar, header kaca", () => {
+  // aturan CSS yang selectornya diawali .name di awal baris (bukan turunan seperti ".nav-link:hover .nav-icon")
+  const css = (name) => html.match(new RegExp(`^\\s*\\.${name}(?:, [^{]+)? \\{([^}]*)\\}`, "m"))?.[1] ?? "";
+  assert.match(css("nav-link"), /rounded-full lg:rounded-xl/);
+  assert.match(css("nav-link"), /transition-all/);
+  assert.match(css("nav-icon"), /bg-slate-100/);
+  assert.match(css("nav-icon"), /rounded-lg/);
+  assert.match(html, /\.nav-active \.nav-icon, \.nav-active:hover \.nav-icon \{[^}]*bg-teal-700 text-white/);
+  assert.match(html, /\.nav-active::before \{ content: ""/);
+  assert.match(html, /#nav::-webkit-scrollbar \{ display: none; \}/);
+  assert.match(html, /prefers-reduced-motion: reduce/);
+  assert.match(html, /<header class="sticky top-0 z-20 h-14 bg-white\/80 backdrop-blur-md/);
+  // menu aktif digeser ke tengah lewat nav.scrollTo, bukan scrollIntoView yang ikut menggulir halaman
+  assert.match(app, /nav\.scrollTo\(\{ left: /);
+  assert.doesNotMatch(app, /scrollIntoView/);
+});
+
 test("ikon menu dibuat lewat DOM, bukan innerHTML", () => {
   assert.match(app, /createElementNS\(SVG_NS, "svg"\)/);
   assert.match(app, /setAttribute\("stroke", "currentColor"\)/);

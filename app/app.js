@@ -124,6 +124,11 @@ function renderNav(role, active) {
     if (s.id === active) a.setAttribute("aria-current", "page");
     nav.append(a);
   }
+  // Bilah menu horizontal (HP): tampilkan menu aktif di tengah tanpa menggulir halaman.
+  const current = nav.querySelector("[aria-current]");
+  if (current && nav.scrollWidth > nav.clientWidth) {
+    nav.scrollTo({ left: current.offsetLeft - (nav.clientWidth - current.offsetWidth) / 2 });
+  }
 }
 
 function renderBadge() {
